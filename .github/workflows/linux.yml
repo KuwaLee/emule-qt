@@ -36,8 +36,8 @@ jobs:
 
     env:
       DEBIAN_FRONTEND: noninteractive
-      QT_VERSION: "6.10.3"
-      QT_ROOT_DIR: /opt/Qt/6.10.3/gcc_64
+      QT_VERSION: "6.12.1"
+      QT_ROOT_DIR: /opt/Qt/6.12.1/gcc_64
       # 22.04 default is GCC 11; GCC 12 is the newest in its archive. Code must
       # stay buildable with it (no std::ranges::contains, std::print, ...).
       CC: gcc-12
@@ -64,7 +64,7 @@ jobs:
               protobuf-compiler \
               zlib1g-dev \
               libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
-              libdbus-1-dev libglib2.0-dev libpulse-dev \
+              libdbus-1-dev libglib2.0-dev libpulse-dev libva-dev \
               libfontconfig1-dev libfreetype6-dev \
               libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
               libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxrender-dev libxfixes-dev libxi-dev \

@@ -153,6 +153,9 @@ public:
                                  int method = -1,
                                  const QString& tabTitle = {});
 
+    /// Pick a method in the combo by SearchType value; no-op when hidden or unknown
+    void selectMethod(int searchType);
+
     /// "Search Related Files": ask the connected server what else the sharers of these
     /// files have — MFC CSearchResultsWnd::SearchRelatedFiles.
     void startRelatedSearch(const QStringList& hashes, const QStringList& names);
@@ -276,6 +279,9 @@ private:
 
     /// The eD2K result behind a row of the view; on a name row also that name.
     [[nodiscard]] SearchResultRef refAt(const QModelIndex& proxyIndex) const;
+
+    /// Selected rows of the view; none before the first search (no selection model yet).
+    [[nodiscard]] QModelIndexList selectedResultRows() const;
 
     /// Send one ED2K download request for a row of the view. A name row downloads
     /// the file under that name (MFC SearchResultsWnd.cpp:516-548).

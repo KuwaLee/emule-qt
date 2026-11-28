@@ -589,6 +589,7 @@ private slots:
         QCOMPARE(prefs.btMaxActiveSeeds(), 5);
         QCOMPARE(prefs.btSeedRatioPercent(), 100);
         QCOMPARE(prefs.btSeedTimeLimitMinutes(), 0);
+        QCOMPARE(prefs.btSeedMinSeeds(), 0);
     }
 
     // v3: a config from before BT shipped stored `enabled: false` as the default
@@ -728,6 +729,7 @@ private slots:
             prefs.setBtMaxActiveSeeds(0);
             prefs.setBtSeedRatioPercent(250);
             prefs.setBtSeedTimeLimitMinutes(1440);
+            prefs.setBtSeedMinSeeds(2);
             prefs.setBtI2pMode(Preferences::kBtI2pExternal);
             prefs.setBtI2pHost(QStringLiteral("10.0.0.5"));
             prefs.setBtI2pPort(7660);
@@ -772,6 +774,7 @@ private slots:
             QCOMPARE(p.btMaxActiveSeeds(), 0);
             QCOMPARE(p.btSeedRatioPercent(), 250);
             QCOMPARE(p.btSeedTimeLimitMinutes(), 1440);
+            QCOMPARE(p.btSeedMinSeeds(), 2);
             QCOMPARE(p.btI2pMode(), Preferences::kBtI2pExternal);
             QCOMPARE(p.btI2pHost(), QStringLiteral("10.0.0.5"));
             QCOMPARE(p.btI2pPort(), uint16{7660});
@@ -820,6 +823,68 @@ private slots:
         QCOMPARE(gui.btI2pEd3kJoin(), true);
         QCOMPARE(gui.btI2pTrackers(), Preferences::defaultBtI2pTrackers());
         QCOMPARE(gui.btPublicTrackers(), Preferences::defaultBtPublicTrackers());
+    }
+
+    // user deleted every suggested tracker: must not come back as defaults
+    void btI2pTrackers_emptyListStaysEmpty()
+    {
+        TempDir tmp;
+        const auto file = tmp.filePath(QStringLiteral("i2p-empty.yaml"));
+        {
+            Preferences prefs;
+            prefs.setBtI2pTrackers({});
+            QVERIFY(prefs.saveTo(file));
+        }
+        Preferences loaded;
+        QVERIFY(loaded.load(file));
+        QVERIFY(loaded.btI2pTrackers().isEmpty());
+    }
+
+    // unedited profiles move to the new defaults, edited ones stay
+    void btI2pTrackers_migratesOnlyUnedited()
+    {
+        const QStringList oldDefault{
+            QStringLiteral("http://btrackrqkjp6kgelov5a3uxisis77ofxqt5nvy5hvvtoybjpmq4q.b32.i2p/announce"),
+            QStringLiteral("http://qimlze77z7w32lx2ntnwkuqslrzlsqy7774v3urueuarafyqik5a.b32.i2p:80/a"),
+            QStringLiteral("http://opentracker.dg2.i2p:80/a"),
+            QStringLiteral("http://opentracker.r4sas.i2p:80/a"),
+            QStringLiteral("http://opentracker.simp.i2p:80/a"),
+            QStringLiteral("http://opentracker.skank.i2p:80/a"),
+            QStringLiteral("http://opentracker.eeptorrent.i2p:80/a"),
+            QStringLiteral("http://opentracker.fattydove.i2p:80/a"),
+            QStringLiteral("http://freetracker.i2p:7331/announce"),
+            QStringLiteral("http://nyaaplus.i2p:80/announce"),
+            QStringLiteral("http://sigmatracker.i2p:80/a"),
+            QStringLiteral("http://tracker.insulaocculta.i2p/a"),
+            QStringLiteral("http://tracker.nyaa2p.i2p:80/announce"),
+            QStringLiteral("http://yet-another-public-tracker.i2p/announce"),
+        };
+        TempDir tmp;
+        const auto file = tmp.filePath(QStringLiteral("i2p-migrate.yaml"));
+        const auto reload = [&](const QStringList& saved) {
+            Preferences prefs;
+            prefs.setBtI2pTrackers(saved);
+            if (!prefs.saveTo(file))
+                return QStringList{QStringLiteral("save failed")};
+            Preferences loaded;
+            if (!loaded.load(file))
+                return QStringList{QStringLiteral("load failed")};
+            return loaded.btI2pTrackers();
+        };
+
+        QCOMPARE(reload(oldDefault), Preferences::defaultBtI2pTrackers());
+        // one entry removed = edited
+        QStringList edited = oldDefault;
+        edited.removeLast();
+        QCOMPARE(reload(edited), edited);
+        const QStringList custom{QStringLiteral("http://mine.i2p/a")};
+        QCOMPARE(reload(custom), custom);
+
+        // current defaults aren't written, so the next version's list applies
+        QCOMPARE(reload(Preferences::defaultBtI2pTrackers()), Preferences::defaultBtI2pTrackers());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(!f.readAll().contains(Preferences::defaultBtI2pTrackers().first().toUtf8()));
     }
 
     // single transfer mode (ed3k only): per network, through YAML and IPC; in effect only with ed3k
@@ -1110,6 +1175,10 @@ private slots:
         QCOMPARE(prefs.btSeedRatioPercent(), 0);
         prefs.setBtSeedTimeLimitMinutes(10'000'000);
         QCOMPARE(prefs.btSeedTimeLimitMinutes(), Preferences::kMaxBtSeedTimeLimitMinutes);
+        prefs.setBtSeedMinSeeds(-1);
+        QCOMPARE(prefs.btSeedMinSeeds(), 0);
+        prefs.setBtSeedMinSeeds(5000);
+        QCOMPARE(prefs.btSeedMinSeeds(), Preferences::kMaxBtSeedMinSeeds);
 
         // Hand-edited file out of range
         TempDir tmp;
@@ -1142,7 +1211,7 @@ private slots:
             QStringLiteral("btPex"), QStringLiteral("btEncryption"),
             QStringLiteral("btMaxActiveDownloads"), QStringLiteral("btMaxActiveSeeds"),
             QStringLiteral("btSeedRatioPercent"), QStringLiteral("btSeedTimeLimitMinutes"),
-            QStringLiteral("btStopAfterMetadata")};
+            QStringLiteral("btSeedMinSeeds"), QStringLiteral("btStopAfterMetadata")};
         const QCborMap map = Preferences{}.toIpcMap();
         for (const QString& key : keys) {
             const PrefSpec* spec = findPreferenceSpec(key);
@@ -1163,6 +1232,7 @@ private slots:
         QVERIFY(problem("btMaxActiveSeeds", 0).isEmpty());
         QVERIFY(!problem("btSeedRatioPercent", 10001).isEmpty());
         QVERIFY(!problem("btSeedTimeLimitMinutes", 525601).isEmpty());
+        QVERIFY(!problem("btSeedMinSeeds", 1001).isEmpty());
         QVERIFY(!problem("btDht", 1).isEmpty());   // must be a bool
         QVERIFY(!problem("btDownloadDir", true).isEmpty());
     }

@@ -47,6 +47,7 @@ class DownloadSortProxy;
 struct SourceRow;
 class IpcClient;
 class PanelPoller;
+class FilterEdit;
 class StatusFilterBar;
 class TransferToolbar;
 
@@ -184,9 +185,6 @@ private:
     void searchRelated(const QStringList& hashes, const QStringList& names);
     [[nodiscard]] QString saveDownloadSelection() const;
     [[nodiscard]] QStringList saveDownloadSelectionMulti() const;
-    /// User hashes of the selected rows, the current row first.
-    [[nodiscard]] QStringList saveClientSelection(QTreeView* view, ClientListModel* model) const;
-    void restoreClientSelection(QTreeView* view, ClientListModel* model, const QStringList& keys);
     /// Selected rows of a client list; the row under @p clicked when it isn't selected.
     [[nodiscard]] std::vector<const ClientRow*> selectedClients(QTreeView* view, ClientListModel* model,
                                                                 const QModelIndex& clicked) const;
@@ -308,6 +306,7 @@ private:
     // Category tab bar — only meaningful while the top pane shows Downloads
     CategoryTabBar* m_categoryTabBar = nullptr;
     StatusFilterBar* m_statusFilterBar = nullptr;   ///< under the header, Downloads only
+    FilterEdit* m_textFilter = nullptr;             ///< #282: header row, Downloads + ext controls only
 
     // Pane content areas and the view each currently holds
     QVBoxLayout* m_topContent = nullptr;

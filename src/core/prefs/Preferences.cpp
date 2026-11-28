@@ -840,6 +840,7 @@ struct Preferences::Data {
     int btMaxActiveSeeds = 5;
     int btSeedRatioPercent = 100;      // 0 = no limit
     int btSeedTimeLimitMinutes = 0;    // 0 = no limit
+    int btSeedMinSeeds = 0;            // 0 = no limit
     int btDownloadSharePercent = Preferences::kDefaultBtSharePercent;
     int btUploadSharePercent = Preferences::kDefaultBtSharePercent;
     int btMaxConnections = Preferences::kDefaultBtMaxConnections;
@@ -2698,6 +2699,12 @@ void Preferences::setBtSeedTimeLimitMinutes(int val)
     set(&Data::btSeedTimeLimitMinutes, std::clamp(val, 0, kMaxBtSeedTimeLimitMinutes));
 }
 
+int Preferences::btSeedMinSeeds() const { return get(&Data::btSeedMinSeeds); }
+void Preferences::setBtSeedMinSeeds(int val)
+{
+    set(&Data::btSeedMinSeeds, std::clamp(val, 0, kMaxBtSeedMinSeeds));
+}
+
 int Preferences::btDownloadSharePercent() const { return get(&Data::btDownloadSharePercent); }
 void Preferences::setBtDownloadSharePercent(int val)
 {
@@ -2827,10 +2834,13 @@ QStringList Preferences::defaultBtPublicTrackers()
     };
 }
 
-QStringList Preferences::defaultBtI2pTrackers()
+namespace {
+
+/// Default list v0.7.8-v0.7.40, written to every profile: unchanged = never edited.
+/// Newer defaults aren't saved, so no further lists belong here.
+[[nodiscard]] bool isSavedOldI2pDefault(const QStringList& urls)
 {
-    // ngosang/trackerslist trackers_all_i2p.txt as of 2026-11; udp:// ones left out
-    return {
+    static const QStringList old{
         QStringLiteral("http://btrackrqkjp6kgelov5a3uxisis77ofxqt5nvy5hvvtoybjpmq4q.b32.i2p/announce"),
         QStringLiteral("http://qimlze77z7w32lx2ntnwkuqslrzlsqy7774v3urueuarafyqik5a.b32.i2p:80/a"),
         QStringLiteral("http://opentracker.dg2.i2p:80/a"),
@@ -2845,6 +2855,26 @@ QStringList Preferences::defaultBtI2pTrackers()
         QStringLiteral("http://tracker.insulaocculta.i2p/a"),
         QStringLiteral("http://tracker.nyaa2p.i2p:80/announce"),
         QStringLiteral("http://yet-another-public-tracker.i2p/announce"),
+    };
+    return urls == old;
+}
+
+} // namespace
+
+QStringList Preferences::defaultBtI2pTrackers()
+{
+    // ngosang/trackerslist trackers_all_i2p.txt as of 2026-11; udp:// ones left out
+    return {
+        QStringLiteral("http://btrackrqkjp6kgelov5a3uxisis77ofxqt5nvy5hvvtoybjpmq4q.b32.i2p:80/announce"),
+        QStringLiteral("http://freetracker.i2p:7331/announce"),
+        QStringLiteral("http://kyu.i2p:80/a"),
+        QStringLiteral("http://opentracker.dg2.i2p:80/a"),
+        QStringLiteral("http://opentracker.fattydove.i2p:80/a"),
+        QStringLiteral("http://opentracker.r4sas.i2p:80/a"),
+        QStringLiteral("http://opentracker.skank.i2p:80/a"),
+        QStringLiteral("http://tracker.insulaocculta.i2p:80/a"),
+        QStringLiteral("http://trackergjmjgh6jfqjf5db6wagbgmfh3gp2msej7z4tpdjo5cuya.b32.i2p:80/announce"),
+        QStringLiteral("http://yet-another-public-tracker.i2p:80/announce"),
     };
 }
 
@@ -4525,6 +4555,7 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("btSeedRatioPercent"), static_cast<qint64>(btSeedRatioPercent()));
     prefs.insert(QStringLiteral("btSeedTimeLimitMinutes"),
                  static_cast<qint64>(btSeedTimeLimitMinutes()));
+    prefs.insert(QStringLiteral("btSeedMinSeeds"), static_cast<qint64>(btSeedMinSeeds()));
     prefs.insert(QStringLiteral("btDownloadSharePercent"),
                  static_cast<qint64>(btDownloadSharePercent()));
     prefs.insert(QStringLiteral("btUploadSharePercent"),
@@ -4944,6 +4975,7 @@ void Preferences::updateFromCbor(const QCborMap& p)
             int(num("btSeedRatioPercent", 100, 0, kMaxBtSeedRatioPercent));
         m_data->btSeedTimeLimitMinutes =
             int(num("btSeedTimeLimitMinutes", 0, 0, kMaxBtSeedTimeLimitMinutes));
+        m_data->btSeedMinSeeds = int(num("btSeedMinSeeds", 0, 0, kMaxBtSeedMinSeeds));
         m_data->btDownloadSharePercent =
             int(num("btDownloadSharePercent", kDefaultBtSharePercent, 1, 99));
         m_data->btUploadSharePercent =
@@ -6375,6 +6407,8 @@ bool Preferences::load(const QString& filePath)
             m_data->btSeedTimeLimitMinutes = std::clamp(
                 bt["seedTimeLimitMinutes"].as<int>(m_data->btSeedTimeLimitMinutes),
                 0, kMaxBtSeedTimeLimitMinutes);
+            m_data->btSeedMinSeeds = std::clamp(
+                bt["seedMinSeeds"].as<int>(m_data->btSeedMinSeeds), 0, kMaxBtSeedMinSeeds);
             m_data->btDownloadSharePercent = std::clamp(
                 bt["downloadSharePercent"].as<int>(m_data->btDownloadSharePercent), 1, 99);
             m_data->btUploadSharePercent = std::clamp(
@@ -6408,7 +6442,10 @@ bool Preferences::load(const QString& filePath)
                     for (const auto& item : list)
                         if (const QString u = QString::fromStdString(item.as<std::string>("")).trimmed(); !u.isEmpty())
                             urls << u;
-                    m_data->btI2pTrackers = urls;
+                    m_data->btI2pTrackers = isSavedOldI2pDefault(urls) ? defaultBtI2pTrackers() : urls;
+                } else {
+                    // not saved = follows the defaults of this version
+                    m_data->btI2pTrackers = defaultBtI2pTrackers();
                 }
                 const int routerPort = i2p["routerPort"].as<int>(m_data->btI2pRouterPort);
                 m_data->btI2pRouterPort = (routerPort >= 0 && routerPort <= 65535) ? static_cast<uint16>(routerPort) : 0;
@@ -6664,6 +6701,8 @@ bool Preferences::load(const QString& filePath)
                     entry.maxAgeDays = node["maxAgeDays"].as<int>(0);
                     entry.intervalMinutes = node["intervalMinutes"].as<int>(30);
                     entry.grabExisting = node["grabExisting"].as<bool>(false);
+                    entry.network = indexerFeedNetworkFromString(
+                        QString::fromStdString(node["network"].as<std::string>("auto")));
                     // Not clamped against categoryCount() here: that would make
                     // a feed's destination depend on the order this function
                     // reads its blocks in. SetCategories is what keeps it right.
@@ -7942,6 +7981,7 @@ QByteArray Preferences::encode() const
     out << YAML::Key << "maxActiveSeeds" << YAML::Value << m_data->btMaxActiveSeeds;
     out << YAML::Key << "seedRatioPercent" << YAML::Value << m_data->btSeedRatioPercent;
     out << YAML::Key << "seedTimeLimitMinutes" << YAML::Value << m_data->btSeedTimeLimitMinutes;
+    out << YAML::Key << "seedMinSeeds" << YAML::Value << m_data->btSeedMinSeeds;
     out << YAML::Key << "downloadSharePercent" << YAML::Value << m_data->btDownloadSharePercent;
     out << YAML::Key << "uploadSharePercent" << YAML::Value << m_data->btUploadSharePercent;
     out << YAML::Key << "maxConnections" << YAML::Value << m_data->btMaxConnections;
@@ -7960,10 +8000,13 @@ QByteArray Preferences::encode() const
     out << YAML::Key << "ed3kJoin" << YAML::Value << m_data->btI2pEd3kJoin;
     out << YAML::Key << "tunnelLength" << YAML::Value << m_data->btI2pTunnelLength;
     out << YAML::Key << "tunnelQuantity" << YAML::Value << m_data->btI2pTunnelQuantity;
-    out << YAML::Key << "trackers" << YAML::Value << YAML::BeginSeq;
-    for (const QString& u : m_data->btI2pTrackers)
-        out << u.toStdString();
-    out << YAML::EndSeq;
+    // defaults stay unsaved so unedited profiles get the next version's list; empty is saved
+    if (m_data->btI2pTrackers != defaultBtI2pTrackers()) {
+        out << YAML::Key << "trackers" << YAML::Value << YAML::BeginSeq;
+        for (const QString& u : m_data->btI2pTrackers)
+            out << u.toStdString();
+        out << YAML::EndSeq;
+    }
     out << YAML::Key << "routerPort" << YAML::Value << static_cast<int>(m_data->btI2pRouterPort);
     out << YAML::Key << "share" << YAML::Value << m_data->btI2pShare;
     out << YAML::Key << "browserProxy" << YAML::Value << m_data->btI2pBrowserProxy;
@@ -8153,6 +8196,10 @@ QByteArray Preferences::encode() const
                     // key as a query parameter.
                     out << YAML::Key << "urlEnc" << YAML::Value
                         << aesEncryptToBase64(feed.url, encKey).toStdString();
+                }
+                if (feed.network != IndexerFeedNetwork::Auto) {
+                    out << YAML::Key << "network" << YAML::Value
+                        << indexerFeedNetworkToString(feed.network).toStdString();
                 }
             } else {
                 if (!feed.query.isEmpty())

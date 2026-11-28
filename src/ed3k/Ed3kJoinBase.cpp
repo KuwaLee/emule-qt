@@ -6,6 +6,7 @@
 #include "Ed3kSession.h"
 #include "Ed3kStore.h"
 
+#include "files/PartFile.h"
 #include "prefs/Preferences.h"
 #include "utils/DiskLoadLimiter.h"
 #include "utils/FileRelocate.h"
@@ -14,6 +15,7 @@
 #include "utils/Opcodes.h"
 #include "utils/PathUtils.h"
 #include "utils/SafeRemove.h"
+#include "utils/ArgStr.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -117,7 +119,8 @@ private:
 
 /// Hashes a file on a worker; nullopt when unreadable or cancelled. @p ed2k: its eD2K hash too.
 std::optional<std::pair<ffi::Hashed, ffi::Bytes>> hashFile(const QString& path, const std::atomic<bool>& cancel,
-                                                          QByteArray* ed2k = nullptr)
+                                                          QByteArray* ed2k = nullptr,
+                                                          std::atomic<int>* permille = nullptr)
 {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
@@ -143,6 +146,8 @@ std::optional<std::pair<ffi::Hashed, ffi::Bytes>> hashFile(const QString& path, 
         if (ed2k)
             md4.update(chunk.constData(), chunk.size());
         readOnce.readUpTo(f.pos());
+        if (permille && f.size() > 0)
+            permille->store(int(f.pos() * 1000 / f.size()), std::memory_order_relaxed);
     }
     if (ed2k)
         *ed2k = md4.finish();
@@ -1369,14 +1374,15 @@ void Ed3kJoinBase::runHashJob(std::function<std::function<void()>(const std::ato
     });
 }
 
-void Ed3kJoinBase::hashInBackground(const QString& path, std::function<void(std::optional<FileHash>)> done, bool withEd2k)
+void Ed3kJoinBase::hashInBackground(const QString& path, std::function<void(std::optional<FileHash>)> done, bool withEd2k,
+                                    std::shared_ptr<FileStep> step)
 {
     QPointer<Ed3kJoinBase> self(this);
     const auto cancel = m_cancel;
-    hashPool()->start([self, cancel, path, withEd2k, done = std::move(done)]() mutable {
+    hashPool()->start([self, cancel, path, withEd2k, step = std::move(step), done = std::move(done)]() mutable {
         DiskLoadLimiter::lowerThisThread();
         QByteArray ed2k;
-        auto hashed = hashFile(path, *cancel, withEd2k ? &ed2k : nullptr);
+        auto hashed = hashFile(path, *cancel, withEd2k ? &ed2k : nullptr, step ? &step->permille : nullptr);
         if (cancel->load())
             return;
         // owned copies into the lambda; ffi::Hashed holds a move-only Buffer
@@ -1448,6 +1454,27 @@ void Ed3kJoinBase::relocateInBackground(const QString& src, const QString& dst, 
             [self, cancel, error, done = std::move(done)] {
                 if (self && !cancel->load())
                     done(error);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void Ed3kJoinBase::copyInBackground(const QString& src, const QString& dst, std::shared_ptr<FileStep> step,
+                                    std::function<void(bool ok)> done)
+{
+    QPointer<Ed3kJoinBase> self(this);
+    const auto cancel = m_cancel;
+    QThreadPool::globalInstance()->start([self, cancel, src, dst, step = std::move(step), done = std::move(done)]() mutable {
+        const bool ok = FileMoveThread::copyThenRename(
+            src, dst, [&] { return !cancel->load() && !step->stop.load(); },
+            [&](qint64 copied, qint64 total) {
+                step->permille.store(total > 0 ? int(copied * 1000 / total) : 1000, std::memory_order_relaxed);
+            });
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, cancel, ok, done = std::move(done)] {
+                if (self && !cancel->load())
+                    done(ok);
             },
             Qt::QueuedConnection);
     });
@@ -1800,12 +1827,12 @@ void Ed3kJoinBase::saveDeleted() const
     QString out;
     for (const DeletedFile& d : deletedRows())
         out += QStringLiteral("%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\n")
-                   .arg(hexOf(d.root.bytes), QString::fromLatin1(QUrl::toPercentEncoding(d.owner)))
-                   .arg(d.member)
-                   .arg(d.size)
-                   .arg(d.deletedAt)
-                   .arg(d.checkedAt)
-                   .arg(field(d.name), d.check.join(QLatin1Char(' ')));
+                   .arg(argStr(hexOf(d.root.bytes)), QString::fromLatin1(QUrl::toPercentEncoding(d.owner)),
+                        argStr(d.member),
+                        argStr(d.size),
+                        argStr(d.deletedAt),
+                        argStr(d.checkedAt),
+                        argStr(field(d.name)), argStr(d.check.join(QLatin1Char(' '))));
     QDir().mkpath(joinDir(m_tag));
     const QByteArray utf8 = out.toUtf8();
     writeBlobLater(deletedPath(), spanOf(utf8));
@@ -2590,7 +2617,7 @@ bool Ed3kJoinBase::tryNextSet(const QString& owner)
                 continue;
             t.root = c.root;
             t.publishers.assign(c.publishers.begin(), c.publishers.end());
-            logInfo(QStringLiteral("trying set %1 of %2 (%3 site(s))").arg(hexOf(c.root.bytes), owner).arg(c.sites));
+            logInfo(QStringLiteral("trying set %1 of %2 (%3 site(s))").arg(argStr(hexOf(c.root.bytes)), argStr(owner), argStr(c.sites)));
             return true;
         }
         (void)e->aliasSearchEnd(*t.search);
@@ -2736,7 +2763,7 @@ void Ed3kJoinBase::shareKeptHashed(const QString& owner, int member, const ffi::
         }
         if (hashed->root != root || hashed->size != size) {
             logInfo(QStringLiteral("kept member %1 of %2 changed: not shared any more (%3 B, %4; kept %5 B, %6)")
-                        .arg(member).arg(owner).arg(hashed->size).arg(hexOf(hashed->root.bytes)).arg(size).arg(hexOf(root.bytes)));
+                        .arg(argStr(member), argStr(owner), argStr(hashed->size), argStr(hexOf(hashed->root.bytes)), argStr(size), argStr(hexOf(root.bytes))));
             Kept kept = readKept(owner);
             std::erase_if(kept.members, [&](const Kept::Member& m) { return m.member == member; });
             writeKept(owner, kept);
@@ -2848,7 +2875,7 @@ void Ed3kJoinBase::publishKeptRead(const QString& owner, const Kept& kept, const
         }
     }
     logDebug([&]() -> QString {
-        return QStringLiteral("kept records of %1 published again (%2 alias(es), %3 of unshared files skipped)").arg(owner).arg(published).arg(unshared);
+        return QStringLiteral("kept records of %1 published again (%2 alias(es), %3 of unshared files skipped)").arg(argStr(owner), argStr(published), argStr(unshared));
     });
     pumpSession();
     emit keptRecordsPublished(owner, published);
