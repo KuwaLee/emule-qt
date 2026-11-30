@@ -6,6 +6,7 @@
 
 #include "CommentEditPanel.h"
 #include "FileDetailsMerge.h"
+#include "ArchivePreviewLoader.h"
 #include "ArchivePreviewPanel.h"
 #include "MetadataPage.h"
 #include "app/IpcClient.h"
@@ -49,6 +50,7 @@
 #include "utils/StringUtils.h"
 
 #include <memory>
+#include "utils/DateTimeFormat.h"
 
 namespace eMule {
 
@@ -73,7 +75,7 @@ QString fmtTime(qint64 epoch)
 {
     if (epoch <= 0)
         return QStringLiteral("\u2014");
-    return QLocale().toString(QDateTime::fromSecsSinceEpoch(epoch), QLocale::ShortFormat);
+    return toDisplayString(QDateTime::fromSecsSinceEpoch(epoch));
 }
 
 /// MFC's "%s   (%s ago)" date, or @p none when not set (FileDetailDialogInfo.cpp:136-182)
@@ -491,7 +493,8 @@ QWidget* FileDetailDialog::createDownloadGeneralTab(const QCborMap& d)
     }
 
     const qint64 transferring = count("transferringSrcCount");
-    const QString status = transferring > 0
+    const QString status = flag("ed3kWaitingHashes") ? tr("Waiting for hashes")
+        : transferring > 0
         ? tr("Downloading (from %n source(s))", nullptr, static_cast<int>(transferring))
         : str(d, QLatin1StringView("status"));
     if (ext && !ed3kRow) {
@@ -1087,6 +1090,8 @@ QWidget* FileDetailDialog::createEd3kLinkTab(const QCborMap& d)
 void FileDetailDialog::setIpc(IpcClient* ipc)
 {
     m_ipc = ipc;
+    if (m_archiveLoader)
+        m_archiveLoader->setIpc(ipc);
     attachArchive();
 }
 
@@ -1114,9 +1119,17 @@ QWidget* FileDetailDialog::createArchivePreviewTab(const QCborMap& d)
         gaps << value.toInteger();
     panel->setPartFile(gaps, d.value(QLatin1StringView("canRecoverArchive")).toBool());
     const QString fileHash = d.value(QLatin1StringView("hash")).toString();
-    connect(panel, &ArchivePreviewPanel::previewFileRequested, this,
-            [this, fileHash] { emit archivePreviewFileRequested(fileHash); });
-    panel->setAutoScan(thePrefs.autoArchivePreviewStart());   // else: the Update button
+    auto* loader = new ArchivePreviewLoader(panel, m_ipc);
+    loader->setSubject(fileHash.size() == 64 ? QStringLiteral("ed3k") : QStringLiteral("ed2k"), fileHash);
+    loader->setActivateOnShow();
+    m_archiveLoader = loader;
+    // no core to ask: the file as the details tell
+    QTimer::singleShot(0, loader, [this, loader, panel] {
+        if (m_ipc)
+            return;
+        loader->noteScanned();
+        panel->setAutoScan(thePrefs.autoArchivePreviewStart());   // else: the Update button
+    });
     return panel;
 }
 

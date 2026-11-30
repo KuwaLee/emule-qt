@@ -19,6 +19,7 @@
 #include "webserver/WebServer.h"
 
 #include <QCborArray>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QHostAddress>
@@ -612,8 +613,37 @@ UsenetStreamSource streamFrom([[maybe_unused]] const QString& id, [[maybe_unused
     src.complete = span->complete;
     src.availableEnd = span->availableEnd;
     src.pieces = {{span->path, 0, 0, span->size}};
+    if (span->skipped)
+        src.notSeekableReason = QCoreApplication::translate("BtBridge", "This file is not selected for download.");
 #endif
     return src;
+}
+
+std::optional<ArchiveSource> archiveSource([[maybe_unused]] const QString& id, [[maybe_unused]] int fileIndex,
+                                           [[maybe_unused]] bool fetch)
+{
+#ifdef EMULE_HAVE_BITTORRENT
+    const auto p = s_session ? s_session->filePreview(id, fileIndex, fetch) : std::nullopt;
+    if (!p)
+        return std::nullopt;
+    ArchiveSource s;
+    s.index = p->index;
+    s.name = p->name;
+    s.size = p->size;
+    s.complete = p->complete;
+    s.skipped = p->skipped;
+    ArchiveVolume file{p->path, p->size, {}};
+    qint64 missing = 0;
+    for (const auto& [from, to] : p->gaps) {
+        file.gapPairs << from << to;
+        missing += to - from + 1;
+    }
+    s.canRecover = !p->complete && !p->skipped && missing < p->size;
+    s.volumes = {file};
+    return s;
+#else
+    return std::nullopt;
+#endif
 }
 
 void setI2pRouter(I2pRouter* router)
@@ -1060,6 +1090,14 @@ void dispatchRequest(const IpcMessage& msg, const std::function<void(const IpcMe
                                                              {QStringLiteral("failed"), r->failed}}));
         });
         break;
+    case IpcMsgType::GetTorrentFilePreview: {
+        const auto source = archiveSource(id, int(msg.fieldInt(1)), msg.fieldBool(2));
+        if (source)
+            reply(IpcMessage::makeResult(seq, true, source->toCbor()));
+        else
+            boolResult(false);
+        break;
+    }
     case IpcMsgType::ReannounceTorrent: boolResult(s_session->reannounce(id)); break;
     case IpcMsgType::GetTorrentDetails:
         if (!s_session->torrent(id))

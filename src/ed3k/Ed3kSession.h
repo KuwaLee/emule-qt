@@ -27,6 +27,7 @@
 #include "net/SendBufferSizer.h"
 #include "net/UdpSocketSet.h"
 
+#include <QHash>
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
@@ -141,6 +142,13 @@ struct Ed3kStatus {
     std::uint64_t usersByTable = 0;
     std::uint64_t usersByLookups = 0;
     std::uint32_t leafPct = 0;   ///< leaves added in percent
+    std::uint64_t filesPerUser = 0; ///< keyword targets held, 108..300
+};
+
+/// Relay partners of the node key (§9.4, eMule's buddies), node IDs in hex.
+struct Ed3kBuddies {
+    QHash<QString, QString> served;   ///< leaves we relay for → "ip:port"
+    QHash<QString, QString> ours;     ///< relays we are reached through → "ip:port"
 };
 
 /// Datagram payload bytes since this object was made (wire_sent / wire_recv of ed3k_stats,
@@ -188,6 +196,8 @@ public:
     [[nodiscard]] std::uint64_t contactCount() const;
     /// Running, port, node, contacts, address class, router and the engine's counters.
     [[nodiscard]] Ed3kStatus status() const;
+    /// The relay partners now.
+    [[nodiscard]] Ed3kBuddies buddies() const;
     /// Bytes on the wire so far (see Ed3kTraffic).
     [[nodiscard]] Ed3kTraffic traffic() const;
 
@@ -205,6 +215,8 @@ public:
     /// Slots of the engine's upload queue policy (ed3k_queue_auto, on from start): 0 = from
     /// the upload limit. Kept across restarts; set by BandwidthCoordinator.
     void setUploadSlots(std::uint32_t count);
+    /// Percent of the slots PowerShare files take at most while others wait. Kept across restarts.
+    void setPowerShareSlots(std::uint32_t percent);
     /// An eD2K server's index node (ST_ED3K, ed3k §11), an ed3k:node link: kept across
     /// restarts, each once. false: not a valid ed3k:node link.
     bool addIndexLink(const QString& link);
@@ -402,6 +414,7 @@ private:
     bool m_ed2kCap = false;   ///< CAP_ED2K last told to the engine
     eMule::SendBufferSizer m_sendBufSizer;
     std::uint32_t m_uploadSlots = 0;
+    std::uint32_t m_powerShareSlots = 75;
     int m_logLevel = -1;   ///< ed3k::LogLevel set on this engine; -1 = none yet
     Ed3kTraffic m_trafficBase;   ///< of the engines before this one
     std::unique_ptr<Ed3kHide> m_hide;

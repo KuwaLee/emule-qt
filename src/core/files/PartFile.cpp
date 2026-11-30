@@ -229,7 +229,8 @@ void PartFile::addToSharedFiles()
         return;
 
     setStatus(PartFileStatus::Ready);
-    theApp.sharedFileList->safeAddKFile(this);
+    if (!m_candidate)
+        theApp.sharedFileList->safeAddKFile(this);
 }
 
 // ===========================================================================
@@ -391,9 +392,55 @@ uint64 PartFile::playFrom(uint64 offset)
 
     if (filledEnd < fs && filledEnd - offset < kStreamLead) {
         m_streamFocus = filledEnd;
+        m_streamFocusLength = kStreamLead;
+        m_streamFocusPlayer = true;
         m_streamFocusUntil.setRemainingTime(kStreamFocusMs);
     }
     return diskEnd;
+}
+
+bool PartFile::fetchFirst(const std::vector<Gap>& ranges)
+{
+    const uint64 fs = static_cast<uint64>(fileSize());
+    if (m_status == PartFileStatus::Complete)
+        return false;
+    for (const Gap& range : ranges) {
+        if (range.start > range.end || range.start >= fs)
+            continue;
+        const uint64 end = std::min(range.end, fs - 1);
+        if (isCompleteBDSafe(range.start, end))
+            continue;
+        const auto gap = std::ranges::find_if(m_gapList, [&](const Gap& g) { return g.end >= range.start; });
+        if (gap == m_gapList.end() || gap->start > end) {
+            flushBufferAsync();   // all here, some of it only buffered
+            return true;
+        }
+        if (m_streamFocusPlayer && !m_streamFocusUntil.hasExpired())
+            return true;   // the player's bytes first
+        m_streamFocus = std::max(gap->start, range.start);
+        m_streamFocusLength = end - m_streamFocus + 1;
+        m_streamFocusPlayer = false;
+        m_streamFocusUntil.setRemainingTime(kStreamFocusMs);
+        return true;
+    }
+    return false;
+}
+
+std::vector<Gap> PartFile::missingOnDisk() const
+{
+    std::vector<Gap> all(m_gapList.begin(), m_gapList.end());
+    const auto add = [&all](const BufferedData& bd) { all.push_back({bd.start, bd.end}); };
+    std::ranges::for_each(m_bufferedData, add);
+    std::ranges::for_each(m_flushingData, add);
+    std::ranges::sort(all, {}, &Gap::start);
+    std::vector<Gap> merged;
+    for (const Gap& g : all) {
+        if (!merged.empty() && g.start <= merged.back().end + 1)
+            merged.back().end = std::max(merged.back().end, g.end);
+        else
+            merged.push_back(g);
+    }
+    return merged;
 }
 
 std::optional<uint64> PartFile::streamFocus() const
@@ -415,6 +462,45 @@ bool PartFile::isComplete(uint32 part) const
         partEnd = fs - 1;
 
     return isComplete(partStart, partEnd);
+}
+
+bool PartFile::isPartVerified(uint32 part) const
+{
+    if (part >= partCount() || !isComplete(part) || isCorruptedPart(part))
+        return false;
+    if (part < m_changedParts.size() && m_changedParts[part])
+        return false;
+    if ((part < m_partsAwaitingHashset.size() && m_partsAwaitingHashset[part])
+        || !fileIdentifier().hasExpectedMD4HashCount())
+        return false;
+    const uint64 start = uint64(part) * PARTSIZE;
+    return isCompleteBDSafe(start, std::min<uint64>(start + PARTSIZE, uint64(fileSize())) - 1);
+}
+
+uint64 PartFile::reopenUnverified(const std::vector<Gap>& ranges)
+{
+    const auto done = [this] { return m_status == PartFileStatus::Complete || m_status == PartFileStatus::Completing; };
+    if (ranges.empty() || done() || m_destroying)
+        return 0;
+    // buffered bytes would be written over what eD2K sends for the new gaps
+    flushBuffer();
+    if (done())
+        return 0;
+    uint64 reopened = 0;
+    for (const Gap& r : ranges) {
+        for (auto p = static_cast<uint32>(r.start / PARTSIZE); p <= static_cast<uint32>(r.end / PARTSIZE); ++p) {
+            if (isPartVerified(p))
+                continue;
+            const uint64 from = std::max<uint64>(r.start, uint64(p) * PARTSIZE);
+            const uint64 to = std::min<uint64>(r.end, uint64(p + 1) * PARTSIZE - 1);
+            const uint64 filled = to - from + 1 - totalGapSizeInRange(from, to);
+            if (filled == 0)
+                continue;
+            reopened += filled;
+            addGap(from, to);
+        }
+    }
+    return reopened;
 }
 
 bool PartFile::isPureGap(uint64 start, uint64 end) const
@@ -496,6 +582,15 @@ void PartFile::updateCompletedInfos()
         static_cast<double>(m_completedSize) * 100.0 / static_cast<double>(fs));
 
     emit m_partNotifier.progressUpdated(m_percentCompleted);
+}
+
+void PartFile::blameCorruptSender(uint32 part, uint64 length, const Address& sender)
+{
+    if (sender.isNull() || length == 0 || part >= partCount())
+        return;
+    const uint64 start = static_cast<uint64>(part) * PARTSIZE;
+    m_corruptionBlackBox.corruptedBy(start, start + std::min<uint64>(length, PARTSIZE) - 1, sender);
+    punishCorruptionSenders(static_cast<uint16>(part));
 }
 
 // ===========================================================================
@@ -939,7 +1034,7 @@ bool PartFile::getNextRequestedBlock(UpDownClient* sender,
     const EndPhase phase = endPhase();
 
     auto senderHasPart = [&](uint32 p) {
-        return sender->completeSource() || (p < partStatus.size() && partStatus[p] != 0);
+        return isPartAllowed(p) && (sender->completeSource() || (p < partStatus.size() && partStatus[p] != 0));
     };
 
     // Next block of a part not yet requested by anyone, shrunk around requested
@@ -989,7 +1084,7 @@ bool PartFile::getNextRequestedBlock(UpDownClient* sender,
     const std::optional<uint64> focus = streamFocus();
     const uint32 focusPart = focus ? static_cast<uint32>(*focus / PARTSIZE) : 0;
     const uint32 focusLast = focus
-        ? static_cast<uint32>((std::min(*focus + kStreamLead, fs) - 1) / PARTSIZE) : 0;
+        ? static_cast<uint32>((std::min(*focus + m_streamFocusLength, fs) - 1) / PARTSIZE) : 0;
     auto isStreamPart = [&](uint32 p) { return focus && p >= focusPart && p <= focusLast; };
 
     auto allocateFromPart = [&](uint32 partNum) {
@@ -1192,7 +1287,8 @@ uint64 PartFile::getNextHttpRange(UpDownClient* sender, uint64 maxBytes,
 {
     // BEP 19: rarity means nothing to a server that has it all; what costs is the
     // number of requests. So take the biggest hole and fill it in long ranges.
-    if (!sender || maxBytes == 0 || m_gapList.empty())
+    // a candidate takes eD2K peers only
+    if (!sender || maxBytes == 0 || m_gapList.empty() || m_candidate)
         return 0;
 
     struct Span { uint64 start; uint64 end; const UpDownClient* holder; };
@@ -1244,7 +1340,7 @@ uint64 PartFile::getNextHttpRange(UpDownClient* sender, uint64 maxBytes,
     // there), then the preview parts, then the largest stretch
     bool picked = false;
     if (const std::optional<uint64> focus = streamFocus())
-        picked = firstFreeIn(*focus, std::min(*focus + kStreamLead, fs) - 1);
+        picked = firstFreeIn(*focus, std::min(*focus + m_streamFocusLength, fs) - 1);
     if (!picked && previewPartsFirst()) {
         const uint32 pc = partCount();
         for (const uint32 p : {0u, pc - 2u, pc - 1u}) {
@@ -1428,7 +1524,7 @@ uint64 PartFile::reservePartForExternalTransfer(uint32 partNumber,
 {
     out.clear();
 
-    if (partNumber >= partCount() || isComplete(partNumber))
+    if (partNumber >= partCount() || isComplete(partNumber) || !isPartAllowed(partNumber))
         return 0;
 
     uint64 covered = 0;
@@ -2955,7 +3051,7 @@ bool PartFile::savePartFile()
 void PartFile::completeFile(bool alreadyVerified)
 {
     // The flush below can land here again, and so can a late caller.
-    if (m_completionRunning)
+    if (m_completionRunning || m_candidate)
         return;
     m_completionRunning = true;
 
@@ -5022,7 +5118,8 @@ PartDigestRequest PartFile::digestRequest(uint32 partNumber)
 void PartFile::completeIfVerified()
 {
     // Wrong size: finishing would deliver a truncated file
-    if (!m_gapList.empty() || m_destroying || m_sizeContradicted)
+    // A candidate only feeds an ed3k download
+    if (!m_gapList.empty() || m_destroying || m_sizeContradicted || m_candidate)
         return;
 
     if (std::ranges::find(m_changedParts, true) != m_changedParts.end()) {

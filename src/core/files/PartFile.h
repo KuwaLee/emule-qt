@@ -32,6 +32,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace eMule {
@@ -290,6 +291,21 @@ public:
     /// KnownFile::isPartComplete — a partfile answers from its gap list.
     [[nodiscard]] bool isPartComplete(uint32 part) const override { return isComplete(part); }
 
+    /// A hidden download: the eD2K copy of an ed3k download, maybe the same file
+    /// (Ed3kCandidates). Never listed, shared, announced or completed; its bytes are read by
+    /// the ed3k download, which checks them. Set before DownloadQueue::addCandidate().
+    void setCandidate(bool on) { m_candidate = on; }
+    [[nodiscard]] bool isCandidate() const { return m_candidate; }
+    /// Parts sources are asked for (a candidate's waste cap). nullopt: all.
+    void setAllowedParts(std::optional<std::set<uint32>> parts) { m_allowedParts = std::move(parts); }
+    [[nodiscard]] bool isPartAllowed(uint32 part) const { return !m_allowedParts || m_allowedParts->contains(part); }
+    /// On disk and passed its MD4 (not just complete: a check may still be due).
+    [[nodiscard]] bool isPartVerified(uint32 part) const;
+
+    /// Bytes a guess brought that turned out wrong: gaps again where their part has not passed
+    /// MD4 yet. The bytes reopened.
+    uint64 reopenUnverified(const std::vector<Gap>& ranges);
+
     /// Playing while downloading ("Enable seeking in downloads"): bytes a player gets
     /// ahead of its position before the parts after them are fetched first.
     static constexpr uint64 kStreamLead = 3 * PARTSIZE;
@@ -299,6 +315,12 @@ public:
     /// == @p offset when none. When less than kStreamLead follows, the parts from the
     /// first missing byte go first (kStreamFocusMs) and buffered bytes are flushed.
     uint64 playFrom(uint64 offset);
+    /// A listing (Archive Preview) reads the first range not on disk of @p ranges (inclusive
+    /// ends): it goes first for kStreamFocusMs, unless a player has the focus. False: all are
+    /// on disk.
+    bool fetchFirst(const std::vector<Gap>& ranges);
+    /// The gaps plus what is only buffered: the bytes not on disk, sorted.
+    [[nodiscard]] std::vector<Gap> missingOnDisk() const;
     /// The first byte the parts are fetched from while a player streams; none: normal order.
     [[nodiscard]] std::optional<uint64> streamFocus() const;
 
@@ -356,6 +378,11 @@ public:
                          uint64 start, uint64 end,
                          Requested_Block_Struct* block,
                          const Address& sender = {});
+
+    /// What @p sender gave of the first @p length bytes of @p part is known to be bad
+    /// without MD4 (an HTTP Cache chunk failed its digest): weighed and banned like a
+    /// sender of corrupt eD2K data. The data itself is still MD4's to judge.
+    void blameCorruptSender(uint32 part, uint64 length, const Address& sender);
     /// @param forceICH  re-hash without asking AICH first (the ICH pass).
     /// @param noAICH    never start an AICH recovery request from this flush — the
     ///                  destructor flushes this way, since a request would outlive us.
@@ -919,6 +946,8 @@ private:
     PartFileStatus m_statusBeforeWriteError = PartFileStatus::Empty;
     /// Hashset proves the size wrong: not shared, never completed, no Kad source search
     bool m_sizeContradicted = false;
+    bool m_candidate = false;
+    std::optional<std::set<uint32>> m_allowedParts;
     bool m_sizeLookupFailed = false;        ///< Error + paused until resumed
     PartFileStatus m_statusBeforeSizeFix = PartFileStatus::Empty;
     bool m_completionRunning = false;   // verify + move in flight
@@ -965,6 +994,8 @@ private:
     bool m_previewPrio = false;
     bool m_pauseOnPreview = false;
     uint64 m_streamFocus = 0;              // playFrom(): first byte fetched first
+    uint64 m_streamFocusLength = kStreamLead;
+    bool m_streamFocusPlayer = false;      // playFrom(), not a listing (fetchFirst)
     QDeadlineTimer m_streamFocusUntil;     // expired: no stream focus
     uint64 m_clientSrcAnswered = 0;  // MFC: m_ClientSrcAnswered
 
