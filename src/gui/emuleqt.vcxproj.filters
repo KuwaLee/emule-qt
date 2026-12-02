@@ -97,6 +97,9 @@
     <ClCompile Include="controls\CategoryTabBar.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="controls\HashProgressBar.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="controls\StatusFilterBar.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -742,6 +745,9 @@
     <ClInclude Include="utils\CompleteSourcesText.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="utils\PowerShareSources.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="utils\DateTimeFormat.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -862,6 +868,9 @@
     <ClInclude Include="utils\BadgeIcons.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="utils\ChatEditDialogs.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="utils\ColorUtils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -932,6 +941,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="controls\CategoryTabBar.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="controls\HashProgressBar.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="controls\StatusFilterBar.h">
