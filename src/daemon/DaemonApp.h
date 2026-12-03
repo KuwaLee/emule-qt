@@ -314,9 +314,6 @@ private:
     /// live broadcasting from an HLS folder (Ed3kSetsBridge)
     std::unique_ptr<ed3k::Ed3kLiveBroadcast> m_ed3kLiveBroadcast;
     /// downloads from hoster links (hoster.md, Ed3kHosterBridge, prefs ed3kHoster*); dies before the session
-    QTimer* m_tempDirWatch = nullptr;
-    QSet<QString> m_tempDirsGone;   ///< temp dirs missing at the last look
-    bool m_tempDirLooking = false;
     std::unique_ptr<ed3k::Ed3kHosterJoin> m_hosterJoin;
     std::unique_ptr<ed3k::Ed3kProxyBuyer> m_proxyBuyer;   ///< downloads hoster files through others' proxies
     std::unique_ptr<ed3k::Ed3kProxy> m_hosterProxy;   ///< hoster proxy for ed3k downloaders (proxy.md)
@@ -353,6 +350,10 @@ private:
     std::unique_ptr<ed3k::Ed3kTorrentJoin> m_torrentJoin;
 #endif
 #endif
+    // Personal: outside the ed3k guard, watchTempDirs() runs without ed3k too
+    QTimer* m_tempDirWatch = nullptr;
+    QSet<QString> m_tempDirsGone;   ///< temp dirs missing at the last look
+    bool m_tempDirLooking = false;
     // Outside the ed3k guard: callers sit under EMULE_HAVE_HOSTER_JD too; no-ops without ed3k
     /// The hoster prefs into the join, the resolver and the Java lookup
     void applyHosterConfig();
