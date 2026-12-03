@@ -45,6 +45,9 @@ jobs:
       # PCH TUs are uncacheable for ccache without these (plus -fpch-preprocess below):
       # every run recompiled all of core and GUI
       CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+      # A miss hashes the compiler's depfile instead of a second preprocessor pass:
+      # that pass made the cold build as slow as linux.yml's on half the cores
+      CCACHE_DEPEND: "1"
 
     steps:
       # Keep in step with linux.yml
@@ -132,6 +135,7 @@ jobs:
 
       - name: Build GUI
         run: |
+          echo "nproc: $(nproc)"
           cmake --build build --parallel "$(nproc)" --target emuleqt
           cmake --build build --parallel "$(nproc)" --target release_translations
 
