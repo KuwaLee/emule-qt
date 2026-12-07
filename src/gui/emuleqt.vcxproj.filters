@@ -34,6 +34,12 @@
     <ClCompile Include="dialogs\UploadsPage.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="dialogs\Ed3kHosterUploadDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\Ed3kHosterUploadPage.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dialogs\CategoryDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -50,6 +56,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\MediaInfoPanel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\SimilarFilesPanel.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="app\AutoStart.cpp">
@@ -451,6 +460,9 @@
     <ClCompile Include="dialogs\Ed3kOwnSetDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="dialogs\Ed3kSetAuthorDialogs.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dialogs\Ed3kSellDialogs.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -642,6 +654,12 @@
     <QtMoc Include="dialogs\UploadsPage.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="dialogs\Ed3kHosterUploadDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\Ed3kHosterUploadPage.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="dialogs\CategoryDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -662,6 +680,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\MediaInfoPanel.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\SimilarFilesPanel.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <ClInclude Include="app\AutoStart.h">
@@ -1139,6 +1160,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\Ed3kOwnSetDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\Ed3kSetAuthorDialogs.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\Ed3kSellDialogs.h">

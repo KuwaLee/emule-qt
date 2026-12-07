@@ -6,6 +6,7 @@
 
 #include "prefs/Preferences.h"
 
+#include <QCborArray>
 #include <QCborMap>
 
 #include <cmath>
@@ -45,6 +46,13 @@ using Kind = PrefSpec::Kind;
     s.kind = Kind::String;
     s.max = maxLength;
     s.description = QString::fromUtf8(description);
+    return s;
+}
+
+// Space-separated URLs; GUI and web API send them as an array
+[[nodiscard]] PrefSpec urlList(PrefSpec s)
+{
+    s.urlList = true;
     return s;
 }
 
@@ -274,11 +282,11 @@ using Kind = PrefSpec::Kind;
     t << flag("btI2pEd3kJoin", "I2P torrents may join ed3k too (their info hash goes out over ed3k).");
     t << number("btI2pTunnelLength", 1, 7, "", "Hops per I2P tunnel. More = more anonymous, slower.");
     t << number("btI2pTunnelQuantity", 1, 16, "", "I2P tunnels each way.");
-    t << text("btPublicTrackers", 16384, "Public trackers offered by the Torrent Creator, separated by spaces.");
-    t << text("btDefaultTrackers", 16384, "Trackers added to new public torrents (not private, not I2P), "
-              "separated by spaces. Magnets get them once their metadata shows they are public.");
-    t << text("btI2pTrackers", 16384, "I2P trackers added to I2P torrents (and to all torrents in mixed "
-              "mode), separated by spaces.");
+    t << urlList(text("btPublicTrackers", 16384, "Public trackers offered by the Torrent Creator, separated by spaces."));
+    t << urlList(text("btDefaultTrackers", 16384, "Trackers added to new public torrents (not private, not I2P), "
+              "separated by spaces. Magnets get them once their metadata shows they are public."));
+    t << urlList(text("btI2pTrackers", 16384, "I2P trackers added to I2P torrents (and to all torrents in mixed "
+              "mode), separated by spaces."));
     t << advanced(number("btI2pRouterPort", 1, 65535, "", "TCP and UDP port of the bundled I2P router."));
     t << advanced(number("btI2pShare", 0, 100, "%", "Share of the bundled I2P router's bandwidth "
                          "used for other routers' tunnels."));
@@ -395,6 +403,35 @@ using Kind = PrefSpec::Kind;
     t << flag("ed3kHosterClipboard", "The GUI watches the clipboard for http/https hoster links.");
     t << flag("ed3kHosterLinkGrabber", "Hoster links collect in the Link Grabber (crawled, checked, editable) before downloading.");
     t << flag("ed3kHosterGrabAll", "Click'n'Load, Add Links and DLC files go to the Link Grabber too; search results never do.");
+#ifdef EMULE_HAVE_HOSTER_UPLOAD
+    // hoster uploads (docs/hoster-upload.local.md §6.7); ed3kHosterUploadHosts/AutoCategories are lists: not here
+    t << flag("ed3kHosterUploadEnabled", "Allow uploads of shared files to file hosters (lockerup).");
+    t << number("ed3kHosterUploadPartSize", 10, 4096, "MiB", "Volume size of uploaded archives, the same for every hoster.");
+    t << number("ed3kHosterUploadMode", 0, 1, "", "0 = plain archive any unpacker opens, 1 = sealed volumes (ed3k clients only).");
+    t << number("ed3kHosterUploadArchiver", 0, 1, "", "0 = built-in zip, 1 = external archive tool (ed3kHosterUploadArchiverCommand).");
+    t << advanced(text("ed3kHosterUploadArchiverCommand", 2048, "External archiver command; {in} {out} {dir} {name} {part} {partMB} "
+                                                                 "{password}. A token holding {password} is dropped without one."));
+    t << text("ed3kHosterUploadPassword", 256, "Archive password; public: it is published with the PACKED record.");
+    t << number("ed3kHosterUploadCopies", 1, 8, "", "Hosters each volume goes to.");
+    t << number("ed3kHosterUploadMaxParallel", 1, 8, "", "Uploads at once.");
+    t << number("ed3kHosterUploadMaxRate", 0, 4194304, "KiB/s", "Upload speed cap for hosters on top of the bandwidth split; 0 = none.");
+    t << number("ed3kHosterUploadRateShare", 1, 100, "%", "Share of the upload limit kept for hoster uploads while eD2K, ed3k and BitTorrent upload too; idle line is borrowed.");
+    t << number("ed3kHosterUploadDayCap", 0, 1048576, "GiB", "Uploaded to hosters per day at most; 0 = no cap.");
+    t << flag("ed3kHosterUploadKeepVolumes", "Keep the uploaded volumes shared (sealed volumes are always kept).");
+    t << flag("ed3kHosterUploadReupload", "Upload a volume again when its own link went offline.");
+    t << flag("ed3kHosterUploadWithdraw", "Withdraw the links of a file that is no longer shared.");
+    t << flag("ed3kHosterUploadAuto", "Upload files automatically by the rules below.");
+    t << flag("ed3kHosterUploadAutoChosen", "Automatic: files marked Keep on hosters.");
+    t << flag("ed3kHosterUploadAutoPopular", "Automatic: often requested files with few complete sources.");
+    t << number("ed3kHosterUploadAutoMinRequests", 1, 1048576, "", "Popular: requests within ed3kHosterUploadAutoDays.");
+    t << number("ed3kHosterUploadAutoDays", 1, 90, "days", "Popular: the window the requests are counted in.");
+    t << number("ed3kHosterUploadAutoMaxSources", 0, 65536, "", "Popular: complete sources at most.");
+    t << number("ed3kHosterUploadAutoMinSize", 0, 4194304, "MiB", "Automatic: smallest file.");
+    t << number("ed3kHosterUploadAutoMaxSize", 0, 16384, "GiB", "Automatic: largest file; 0 = no limit.");
+    t << number("ed3kHosterUploadAutoMinAge", 0, 8760, "hours", "Automatic: shared at least this long.");
+    t << text("ed3kHosterUploadAutoExclude", 2048, "Automatic: names never uploaded, wildcards by ';'.");
+    t << number("ed3kHosterUploadAutoMaxJobs", 1, 1000, "", "Automatic uploads started per day at most.");
+#endif
     // hoster proxy (proxy.md §10.1); per-account proxy fields ride in ed3kHosterAccounts
     t << advanced(number("ed3kHosterProxyCache", 0, 9.0e15, "bytes", "Size cap of the hoster proxy's blob store. "
                                                                       "0 = no cache: a blob goes once nothing pins it."));
@@ -531,9 +568,16 @@ QString preferenceProblem(const PrefSpec& spec, const QCborValue& value)
         break;
     }
     case Kind::String: {
-        if (!value.isString())
+        if (spec.urlList && value.isArray()) {
+            for (const auto& v : value.toArray())
+                if (!v.isString())
+                    return QStringLiteral("'%1' must be a list of strings").arg(spec.key);
+        } else if (!value.isString()) {
             return QStringLiteral("'%1' must be a string").arg(spec.key);
-        const auto length = static_cast<double>(value.toString().trimmed().size());
+        }
+        const auto length = static_cast<double>(spec.urlList
+            ? Preferences::rpcUrlList(value).join(QLatin1Char(' ')).size()
+            : value.toString().trimmed().size());
         if ((spec.min && length < *spec.min) || (spec.max && length > *spec.max))
             return QStringLiteral("'%1' must be %2 to %3 characters long")
                 .arg(spec.key)

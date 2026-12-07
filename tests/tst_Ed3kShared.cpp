@@ -206,7 +206,7 @@ void tst_Ed3kShared::cleanup()
 // alias.md §2: id = MD4 ‖ size as 8 B big endian; Alias fields 1, 2, 4, 5, 6 (rel SAME left out)
 void tst_Ed3kShared::ed2kAliasIsMd4AndSizeBigEndian()
 {
-    const QByteArray md4(16, char(0xab));
+    const QByteArray md4(16, '\xAB');
     ::ed3k::Root root;
     root.bytes.fill(0x11);
     const auto a = Ed3kShared::ed2kAlias(md4, 0x0102030405ULL, root, QStringLiteral("x"));
@@ -242,7 +242,7 @@ void tst_Ed3kShared::aSharedFileIsFetchedByItsRoot()
     const auto root = shared.rootOf(md4);
     QVERIFY(root);
     QCOMPARE(*root, rootOf(data));
-    QVERIFY(shared.aliasPublished(md4));
+    QTRY_VERIFY_WITH_TIMEOUT(shared.aliasPublished(md4), 5000);   // queued, out with a batch
     // search rows find the share by root (Ed3kBridge::sharedRootIndex)
     int seen = 0;
     shared.forEachSharedRoot([&](const QByteArray& m, const ::ed3k::Root& r) {
@@ -507,7 +507,7 @@ void tst_Ed3kShared::aListingWithdrawsAndUnlistingPublishes()
     const auto root = shared.rootOf(md4);
     QVERIFY(root);
     QVERIFY(shared.keywordsPublished(md4));
-    QVERIFY(shared.aliasPublished(md4));
+    QTRY_VERIFY_WITH_TIMEOUT(shared.aliasPublished(md4), 5000);   // queued, out with a batch
 
     // listed by its MD4: withdrawn at once, still served; its root declined by the engine too
     DeclineList list;
@@ -523,7 +523,7 @@ void tst_Ed3kShared::aListingWithdrawsAndUnlistingPublishes()
     // off the list: published again
     a.setDeclined({});
     QVERIFY(shared.keywordsPublished(md4));
-    QVERIFY(shared.aliasPublished(md4));
+    QTRY_VERIFY_WITH_TIMEOUT(shared.aliasPublished(md4), 5000);   // queued, out with a batch
     shared.stop();
     a.stop();
 }
