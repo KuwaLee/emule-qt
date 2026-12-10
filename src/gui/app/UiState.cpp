@@ -157,6 +157,7 @@ void UiState::load(const QString& configDir)
         m_resolvePeerHostnames = root["resolvePeerHostnames"].as<bool>(m_resolvePeerHostnames);
         m_serverListRawIps = root["serverListRawIps"].as<bool>(m_serverListRawIps);
         m_showTaskbarProgress = root["showTaskbarProgress"].as<bool>(m_showTaskbarProgress);
+        m_mainAlwaysOnTop = root["mainAlwaysOnTop"].as<bool>(m_mainAlwaysOnTop);
         m_showDownloadStatusFilter = root["showDownloadStatusFilter"].as<bool>(m_showDownloadStatusFilter);
         m_downloadSortHistory = root["downloadSortHistory"].as<bool>(m_downloadSortHistory);
         // column + 1, negative = descending
@@ -327,6 +328,7 @@ void UiState::save(const QString& configDir)
     out << YAML::Key << "resolvePeerHostnames" << YAML::Value << m_resolvePeerHostnames;
     out << YAML::Key << "serverListRawIps" << YAML::Value << m_serverListRawIps;
     out << YAML::Key << "showTaskbarProgress" << YAML::Value << m_showTaskbarProgress;
+    out << YAML::Key << "mainAlwaysOnTop" << YAML::Value << m_mainAlwaysOnTop;
     out << YAML::Key << "showDownloadStatusFilter" << YAML::Value << m_showDownloadStatusFilter;
     out << YAML::Key << "downloadSortHistory" << YAML::Value << m_downloadSortHistory;
     {
