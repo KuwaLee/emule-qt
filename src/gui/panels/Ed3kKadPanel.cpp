@@ -178,7 +178,8 @@ void Ed3kKadPanel::refresh()
     if (lookupTabShown())
         requestLookupHistory();
     requestStatus();
-    requestContacts();
+    if (contactsDue())
+        requestContacts();
     requestLookups();
 }
 

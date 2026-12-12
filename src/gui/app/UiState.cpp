@@ -270,15 +270,6 @@ void UiState::save(const QString& configDir)
 {
     const QString path = configDir + QStringLiteral("/uistate.yml");
 
-    // Another GUI window on this config may have ticked "Don't show this again" (#146)
-    if (!m_lowIdHintDisabled) {
-        try {
-            m_lowIdHintDisabled = loadQueued(path)["lowIdHintDisabled"].as<bool>(false);
-        } catch (const YAML::Exception&) {
-            // no file yet or unreadable: nothing to keep
-        }
-    }
-
     YAML::Emitter out;
     out << YAML::BeginMap;
 
@@ -324,7 +315,7 @@ void UiState::save(const QString& configDir)
         out << YAML::Key << "language" << YAML::Value << m_language->toStdString();
     out << YAML::Key << "dateFormat" << YAML::Value << m_dateFormat;
     out << YAML::Key << "startCount" << YAML::Value << m_startCount;
-    out << YAML::Key << "lowIdHintDisabled" << YAML::Value << m_lowIdHintDisabled;
+    out << YAML::Key << "lowIdHintDisabled" << YAML::Value << lowIdHintDisabled();
     out << YAML::Key << "showCountryFlags" << YAML::Value << m_showCountryFlags;
     out << YAML::Key << "resolvePeerHostnames" << YAML::Value << m_resolvePeerHostnames;
     out << YAML::Key << "serverListRawIps" << YAML::Value << m_serverListRawIps;
@@ -444,7 +435,24 @@ void UiState::save(const QString& configDir)
     // off the GUI thread: a commit waits for the disk (report 43); the writer logs a failure
     QByteArray bytes(out.c_str(), static_cast<qsizetype>(out.size()));
     bytes.append('\n');
-    BackgroundFileWriter::instance().write(path, std::move(bytes), {});
+    if (lowIdHintDisabled()) {
+        BackgroundFileWriter::instance().write(path, std::move(bytes), {});
+        return;
+    }
+    // Another GUI window on this config may have ticked "Don't show this again" (#146): the
+    // file is looked at by the writer. was: read here, behind a write of it in progress
+    BackgroundFileWriter::instance().writeProduced(
+        path,
+        [path, bytes = std::move(bytes), offOnDisk = m_lowIdHintOffOnDisk] {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly) || !file.readAll().contains("lowIdHintDisabled: true"))
+                return bytes;
+            *offOnDisk = true;
+            QByteArray kept = bytes;
+            kept.replace("lowIdHintDisabled: false", "lowIdHintDisabled: true");
+            return kept;
+        },
+        {});
 }
 
 // ---------------------------------------------------------------------------
@@ -539,9 +547,9 @@ void UiState::bindSharedVertSplitter(QSplitter* splitter)
     bindSplitter(splitter, m_sharedVertSplitSizes);
 }
 
-void UiState::bindMessagesSplitter(QSplitter* splitter)
+bool UiState::bindMessagesSplitter(QSplitter* splitter)
 {
-    bindSplitter(splitter, m_messagesSplitSizes);
+    return bindSplitter(splitter, m_messagesSplitSizes);
 }
 
 void UiState::bindIrcSplitter(QSplitter* splitter)
@@ -807,12 +815,13 @@ QByteArray UiState::repairedHeaderState(const QByteArray& state)
     return fixed;
 }
 
-void UiState::bindSplitter(QSplitter* splitter, QList<int>& sizes)
+bool UiState::bindSplitter(QSplitter* splitter, QList<int>& sizes)
 {
     // Only restore a size list that matches the pane count — a mismatch means the
     // splitter was saved by a different layout, and QSplitter would silently
     // ignore the extra/missing entries.
-    if (!sizes.isEmpty() && sizes.size() == splitter->count())
+    const bool restored = !sizes.isEmpty() && sizes.size() == splitter->count();
+    if (restored)
         splitter->setSizes(sizes);
 
     QObject::connect(splitter, &QSplitter::splitterMoved, splitter,
@@ -820,6 +829,7 @@ void UiState::bindSplitter(QSplitter* splitter, QList<int>& sizes)
         sizes = splitter->sizes();
         scheduleSave();
     });
+    return restored;
 }
 
 void UiState::importLegacySettings()

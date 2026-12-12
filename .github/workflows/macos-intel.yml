@@ -4,7 +4,7 @@ name: macOS Intel CI
 # Intel runner.  Apple and GitHub are both retiring Intel; when support is
 # dropped, delete this file together with the macos-intel job, the x86_64 asset
 # and the notes row in release.yml.  Until then keep it in step with macos.yml:
-# the only intended differences are the runner, BUILD_ARCH and the ccache key.
+# the only intended differences are the runner, BUILD_ARCH and the ccache setup.
 #
 # If GitHub's Intel runners go first: Qt's macOS binaries are universal and
 # scripts/build-macos-deps.sh cross-builds, so this job also works on an Apple
@@ -134,8 +134,16 @@ jobs:
         run: scripts/build-macos-deps.sh "$BUILD_ARCH" "$RUNNER_TEMP/macos-deps"
 
       - name: Set up ccache
+        # brew install inside the action hung ~2 h on macos-26-intel (v0.8.15)
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         uses: hendrikmuhs/ccache-action@v1
         with:
+          # Homebrew has no Intel bottles any more: brew builds ccache and 14
+          # dependencies from source (v0.8.16 timeout). Official release, SHA-checked.
+          install: binary
           key: macos-intel
           max-size: 1G   # default 500M; repo cache quota 10G shared by all jobs
 

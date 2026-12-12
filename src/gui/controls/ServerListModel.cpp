@@ -1,9 +1,11 @@
 #include "pch.h"
 #include "controls/ServerListModel.h"
 
+#include "app/SkinIcons.h"
 #include "prefs/Preferences.h"
 #include "utils/AddressSortKey.h"
 #include "utils/Appearance.h"
+#include "utils/ClientIcons.h"
 #include "utils/ColorUtils.h"
 #include "utils/CountryFlags.h"
 #include "utils/StringUtils.h"
@@ -120,8 +122,14 @@ QVariant ServerListModel::data(const QModelIndex& index, int role) const
     }
 
     // MorphXT puts the flag where the server icon would be
-    if (role == Qt::DecorationRole && index.column() == ColName && CountryFlags::showFlags())
-        return CountryFlags::withFlag(QIcon(), r.cc);
+    // then the ed3k icon when the server names an ed3k index node
+    if (role == Qt::DecorationRole && index.column() == ColName) {
+        const bool flags = CountryFlags::showFlags();
+        if (r.ed3kLink.isEmpty())
+            return flags ? QVariant(CountryFlags::withFlag(QIcon(), r.cc)) : QVariant();
+        const QIcon ed3k = skinIcon(QStringLiteral(":/icons/Ed3k.ico"));
+        return flags ? iconPair(CountryFlags::withFlag(QIcon(), r.cc), ed3k) : ed3k;
+    }
 
     if (role == Qt::ToolTipRole && (index.column() == ColName || index.column() == ColCountry)
         && !r.cc.isEmpty())
@@ -247,6 +255,7 @@ void ServerListModel::refreshFromCborArray(const QCborArray& servers)
         row.addr6     = m.value(QStringLiteral("addr6")).toString();
         row.cc        = m.value(QStringLiteral("cc")).toString();
         row.serverId  = static_cast<uint32_t>(m.value(QStringLiteral("serverId")).toInteger());
+        row.indexNodeConnected = namesConnectedNode(row);
         rows.push_back(std::move(row));
     }
 
@@ -314,7 +323,25 @@ void ServerListModel::setConnectedIndexNodes(const QStringList& nodeIds)
     if (ids == m_indexNodeIds)
         return;
     m_indexNodeIds = std::move(ids);
+    for (ServerRow& r : m_rows)
+        r.indexNodeConnected = namesConnectedNode(r);
     refreshEmphasis();
+}
+
+bool ServerListModel::namesConnectedNode(const ServerRow& r) const
+{
+    if (r.ed3kLink.isEmpty() || m_indexNodeIds.isEmpty())
+        return false;
+    const QString link = r.ed3kLink.toLower();
+    return std::ranges::any_of(m_indexNodeIds, [&](const QString& id) { return link.contains(id); });
+}
+
+bool ServerListModel::isSecondConnection(const ServerRow& r) const
+{
+    if (r.ed3kLink.isEmpty() || m_connectedServerId == 0 || r.serverId == m_connectedServerId)
+        return false;
+    const auto primary = std::ranges::find(m_rows, m_connectedServerId, &ServerRow::serverId);
+    return primary == m_rows.end() || primary->ed3kLink.isEmpty();
 }
 
 void ServerListModel::refreshEmphasis()
@@ -329,10 +356,7 @@ bool ServerListModel::isEmphasised(const ServerRow& r) const
 {
     if (m_connectedServerId != 0 && r.serverId == m_connectedServerId)
         return true;
-    if (r.ed3kLink.isEmpty())
-        return false;
-    const QString link = r.ed3kLink.toLower();
-    return std::ranges::any_of(m_indexNodeIds, [&](const QString& id) { return link.contains(id); });
+    return isIndexNodeConnected(r);
 }
 
 QString ServerListModel::endpointText(const QString& address, uint16_t port, bool bracket) const

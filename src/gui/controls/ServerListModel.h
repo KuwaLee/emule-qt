@@ -55,6 +55,11 @@ struct ServerRow {
 
     // Unique server identity for connected-server highlighting
     uint32_t serverId = 0;
+
+    /// Its ed3k index node is connected: set by the model, not from the wire.
+    bool indexNodeConnected = false;
+
+    [[nodiscard]] bool operator==(const ServerRow&) const = default;
 };
 
 /// Table model backing the server list tree view.
@@ -109,6 +114,11 @@ public:
     /// Node IDs (hex) of the connected ed3k index nodes: rows naming one are emphasised
     /// too, so eD2K and ed3k may each mark a server.
     void setConnectedIndexNodes(const QStringList& nodeIds);
+    /// The ed3k index node @p r names is connected.
+    [[nodiscard]] bool isIndexNodeConnected(const ServerRow& r) const { return r.indexNodeConnected; }
+    /// @p r can be the second connection: it names an index node, and we are logged in to
+    /// another server that names none.
+    [[nodiscard]] bool isSecondConnection(const ServerRow& r) const;
 
     /// Repaint the connected row's colour and font, e.g. after the bold option changed.
     void refreshEmphasis();
@@ -131,6 +141,8 @@ private:
     [[nodiscard]] QString endpointText(const QString& address, uint16_t port, bool bracket) const;
     void refreshHostnames();
     void hostnameChanged(const QString& address);
+    /// @p r's ed3k link names one of m_indexNodeIds. Per row and change, not per paint.
+    [[nodiscard]] bool namesConnectedNode(const ServerRow& r) const;
 
     uint32_t m_connectedServerId = 0;
     QStringList m_indexNodeIds;   ///< lower-case hex
