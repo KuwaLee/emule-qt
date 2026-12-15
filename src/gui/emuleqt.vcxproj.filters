@@ -316,6 +316,9 @@
     <ClCompile Include="utils\TaskbarProgressWin.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="utils\TrayIconWin.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="utils\FileAssociation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -737,6 +740,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="utils\TaskbarProgress.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="utils\TrayIconWin.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="utils\AppActivation.h">
