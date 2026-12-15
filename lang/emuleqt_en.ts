@@ -21667,7 +21667,7 @@ Download it again?</source>
 <context>
     <name>eMule::NetworkInfoDialog</name>
     <message>
-        <location filename="../src/gui/dialogs/NetworkInfoDialog.cpp" line="+99"/>
+        <location filename="../src/gui/dialogs/NetworkInfoDialog.cpp" line="+101"/>
         <source>Network Information</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21677,7 +21677,7 @@ Download it again?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+15"/>
         <source>&lt;i&gt;Loading...&lt;/i&gt;</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21688,7 +21688,7 @@ Download it again?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+54"/>
         <source>Client</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21723,21 +21723,21 @@ Download it again?</source>
         <location line="+6"/>
         <location line="+188"/>
         <location line="+123"/>
-        <location line="+216"/>
+        <location line="+226"/>
         <source>Connected</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-525"/>
+        <location line="-535"/>
         <location line="+145"/>
         <location line="+39"/>
         <location line="+125"/>
-        <location line="+215"/>
+        <location line="+225"/>
         <source>Connecting</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-522"/>
+        <location line="-532"/>
         <location line="+145"/>
         <source>Disconnected</source>
         <translation type="unfinished"></translation>
@@ -21748,46 +21748,46 @@ Download it again?</source>
         <location line="+117"/>
         <location line="+37"/>
         <location line="+13"/>
-        <location line="+124"/>
+        <location line="+134"/>
         <location line="+5"/>
         <location line="+85"/>
         <source>Status:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-520"/>
+        <location line="-530"/>
         <location line="+65"/>
         <location line="+156"/>
-        <location line="+149"/>
+        <location line="+159"/>
         <source>Users:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-369"/>
+        <location line="-379"/>
         <location line="+66"/>
         <location line="+156"/>
-        <location line="+150"/>
+        <location line="+160"/>
         <source>Files:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-375"/>
         <location line="+315"/>
-        <location line="+118"/>
+        <location line="+128"/>
         <source>Unknown</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-433"/>
+        <location line="-443"/>
         <location line="+2"/>
         <location line="+50"/>
         <location line="+98"/>
-        <location line="+353"/>
+        <location line="+363"/>
         <source>IP:Port:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-496"/>
+        <location line="-506"/>
         <location line="+147"/>
         <source>ID:</source>
         <translation type="unfinished"></translation>
@@ -21845,35 +21845,35 @@ Download it again?</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+454"/>
+        <location line="+464"/>
         <source>Name:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-452"/>
+        <location line="-462"/>
         <source>Description:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+461"/>
+        <location line="+471"/>
         <source>Version:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-453"/>
-        <location line="+308"/>
+        <location line="-463"/>
+        <location line="+318"/>
         <source>Connections:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-307"/>
-        <location line="+308"/>
+        <location line="-317"/>
+        <location line="+318"/>
         <source>Obfuscated</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-308"/>
+        <location line="-318"/>
         <source>Normal</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21884,18 +21884,18 @@ Download it again?</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+450"/>
+        <location line="+460"/>
         <source>Ping:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-449"/>
-        <location line="+449"/>
+        <location line="-459"/>
+        <location line="+459"/>
         <source>%1 ms</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-443"/>
+        <location line="-453"/>
         <source>eD2K Server Features</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21974,19 +21974,19 @@ Download it again?</source>
     <message>
         <location line="+3"/>
         <location line="+226"/>
-        <location line="+151"/>
+        <location line="+161"/>
         <source>Yes</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-377"/>
+        <location line="-387"/>
         <location line="+226"/>
-        <location line="+151"/>
+        <location line="+161"/>
         <source>No</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-363"/>
+        <location line="-373"/>
         <source>Kad Network</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22012,24 +22012,24 @@ Download it again?</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+166"/>
+        <location line="+176"/>
         <source>Buddies served:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-136"/>
-        <location line="+148"/>
+        <location line="-146"/>
+        <location line="+158"/>
         <source>%1 (Experimental: %2)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+152"/>
+        <location line="-151"/>
+        <location line="+162"/>
         <source>Indexed:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-151"/>
+        <location line="-161"/>
         <source>Source:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22083,12 +22083,12 @@ Download it again?</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+137"/>
+        <location line="+147"/>
         <source>Not running</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-114"/>
+        <location line="-124"/>
         <source>Offline</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22129,7 +22129,7 @@ Download it again?</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+119"/>
+        <location line="+129"/>
         <source>Router:</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22323,7 +22323,7 @@ Download it again?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-491"/>
+        <location line="-501"/>
         <location line="+94"/>
         <location line="+15"/>
         <source>Firewalled</source>
@@ -22345,14 +22345,14 @@ Download it again?</source>
     </message>
     <message>
         <location line="+36"/>
-        <location line="+159"/>
+        <location line="+169"/>
         <source>None</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-93"/>
+        <location line="-103"/>
         <location line="+41"/>
-        <location line="+137"/>
+        <location line="+147"/>
         <source>Disabled</source>
         <translation type="unfinished"></translation>
     </message>

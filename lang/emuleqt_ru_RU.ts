@@ -23345,12 +23345,12 @@ Download it again?</source>
 <context>
     <name>eMule::NetworkInfoDialog</name>
     <message>
-        <location filename="../src/gui/dialogs/NetworkInfoDialog.cpp" line="+99"/>
+        <location filename="../src/gui/dialogs/NetworkInfoDialog.cpp" line="+101"/>
         <source>Network Information</source>
         <translation>Сетевая информация</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+31"/>
         <source>&lt;i&gt;Loading...&lt;/i&gt;</source>
         <translation>&lt;i&gt;Загрузка...&lt;/i&gt;</translation>
     </message>
@@ -23361,7 +23361,7 @@ Download it again?</source>
         <translation>&lt;b&gt;Нет соединения с демоном.&lt;/b&gt;</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+54"/>
         <source>Client</source>
         <translation>Клиент</translation>
     </message>
@@ -23396,21 +23396,21 @@ Download it again?</source>
         <location line="+6"/>
         <location line="+188"/>
         <location line="+123"/>
-        <location line="+216"/>
+        <location line="+226"/>
         <source>Connected</source>
         <translation>Соединён</translation>
     </message>
     <message>
-        <location line="-525"/>
+        <location line="-535"/>
         <location line="+145"/>
         <location line="+39"/>
         <location line="+125"/>
-        <location line="+215"/>
+        <location line="+225"/>
         <source>Connecting</source>
         <translation>Соединение</translation>
     </message>
     <message>
-        <location line="-522"/>
+        <location line="-532"/>
         <location line="+145"/>
         <source>Disconnected</source>
         <translation>Отсоединён</translation>
@@ -23421,46 +23421,46 @@ Download it again?</source>
         <location line="+117"/>
         <location line="+37"/>
         <location line="+13"/>
-        <location line="+124"/>
+        <location line="+134"/>
         <location line="+5"/>
         <location line="+85"/>
         <source>Status:</source>
         <translation>Статус:</translation>
     </message>
     <message>
-        <location line="-520"/>
+        <location line="-530"/>
         <location line="+65"/>
         <location line="+156"/>
-        <location line="+149"/>
+        <location line="+159"/>
         <source>Users:</source>
         <translation>Пользователи:</translation>
     </message>
     <message>
-        <location line="-369"/>
+        <location line="-379"/>
         <location line="+66"/>
         <location line="+156"/>
-        <location line="+150"/>
+        <location line="+160"/>
         <source>Files:</source>
         <translation>Файлы:</translation>
     </message>
     <message>
-        <location line="-365"/>
+        <location line="-375"/>
         <location line="+2"/>
         <location line="+50"/>
         <location line="+98"/>
-        <location line="+353"/>
+        <location line="+363"/>
         <source>IP:Port:</source>
         <translation>IP:порт:</translation>
     </message>
     <message>
-        <location line="-503"/>
+        <location line="-513"/>
         <location line="+315"/>
-        <location line="+118"/>
+        <location line="+128"/>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
     </message>
     <message>
-        <location line="-426"/>
+        <location line="-436"/>
         <location line="+147"/>
         <source>ID:</source>
         <translation>ID:</translation>
@@ -23503,12 +23503,12 @@ Download it again?</source>
         <translation>IPv6:</translation>
     </message>
     <message>
-        <location line="-462"/>
+        <location line="-481"/>
         <source>Copy</source>
         <translation>Копировать</translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+174"/>
         <source>server verified</source>
         <translation>проверено сервером</translation>
     </message>
@@ -23544,35 +23544,35 @@ Download it again?</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+454"/>
+        <location line="+464"/>
         <source>Name:</source>
         <translation>Имя:</translation>
     </message>
     <message>
-        <location line="-452"/>
+        <location line="-462"/>
         <source>Description:</source>
         <translation>Описание:</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+461"/>
+        <location line="+471"/>
         <source>Version:</source>
         <translation>Версия:</translation>
     </message>
     <message>
-        <location line="-453"/>
-        <location line="+308"/>
+        <location line="-463"/>
+        <location line="+318"/>
         <source>Connections:</source>
         <translation>Соединения:</translation>
     </message>
     <message>
-        <location line="-307"/>
-        <location line="+308"/>
+        <location line="-317"/>
+        <location line="+318"/>
         <source>Obfuscated</source>
         <translation>Завуалирован</translation>
     </message>
     <message>
-        <location line="-308"/>
+        <location line="-318"/>
         <source>Normal</source>
         <translation>Нормальный</translation>
     </message>
@@ -23583,18 +23583,18 @@ Download it again?</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+450"/>
+        <location line="+460"/>
         <source>Ping:</source>
         <translation>Пинг:</translation>
     </message>
     <message>
-        <location line="-449"/>
-        <location line="+449"/>
+        <location line="-459"/>
+        <location line="+459"/>
         <source>%1 ms</source>
         <translation>%1 мс</translation>
     </message>
     <message>
-        <location line="-443"/>
+        <location line="-453"/>
         <source>eD2K Server Features</source>
         <translation>Возможности сервера eD2K</translation>
     </message>
@@ -23673,19 +23673,19 @@ Download it again?</source>
     <message>
         <location line="+3"/>
         <location line="+226"/>
-        <location line="+151"/>
+        <location line="+161"/>
         <source>Yes</source>
         <translation>Да</translation>
     </message>
     <message>
-        <location line="-377"/>
+        <location line="-387"/>
         <location line="+226"/>
-        <location line="+151"/>
+        <location line="+161"/>
         <source>No</source>
         <translation>Нет</translation>
     </message>
     <message>
-        <location line="-363"/>
+        <location line="-373"/>
         <source>Kad Network</source>
         <translation>Сеть Kad</translation>
     </message>
@@ -23706,35 +23706,35 @@ Download it again?</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+159"/>
+        <location line="+169"/>
         <source>None</source>
         <translation>Нет</translation>
     </message>
     <message>
-        <location line="-157"/>
+        <location line="-167"/>
         <source>Buddy:</source>
         <translation>Приятель:</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+166"/>
+        <location line="+176"/>
         <source>Buddies served:</source>
         <translation>Обслужено приятелей:</translation>
     </message>
     <message>
-        <location line="-136"/>
-        <location line="+148"/>
+        <location line="-146"/>
+        <location line="+158"/>
         <source>%1 (Experimental: %2)</source>
         <translation>%1 (экспериментально: %2)</translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+152"/>
+        <location line="-151"/>
+        <location line="+162"/>
         <source>Indexed:</source>
         <translation>Проиндексировано:</translation>
     </message>
     <message>
-        <location line="-151"/>
+        <location line="-161"/>
         <source>Source:</source>
         <translation>Источник:</translation>
     </message>
@@ -23766,12 +23766,12 @@ Download it again?</source>
     <message>
         <location line="+0"/>
         <location line="+41"/>
-        <location line="+137"/>
+        <location line="+147"/>
         <source>Disabled</source>
         <translation>Отключено</translation>
     </message>
     <message>
-        <location line="-176"/>
+        <location line="-186"/>
         <source>not running</source>
         <translation>не запущен</translation>
     </message>
@@ -23796,12 +23796,12 @@ Download it again?</source>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+137"/>
+        <location line="+147"/>
         <source>Not running</source>
         <translation>Не запущен</translation>
     </message>
     <message>
-        <location line="-114"/>
+        <location line="-124"/>
         <source>Offline</source>
         <translation>Недоступна</translation>
     </message>
@@ -23842,7 +23842,7 @@ Download it again?</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+119"/>
+        <location line="+129"/>
         <source>Router:</source>
         <translation>Маршрутизатор:</translation>
     </message>

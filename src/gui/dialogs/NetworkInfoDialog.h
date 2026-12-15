@@ -12,6 +12,7 @@
 
 #include <functional>
 #include "dialogs/RememberedSizeDialog.h"
+#include "utils/HostnameResolver.h"
 
 class QTextBrowser;
 
@@ -31,11 +32,13 @@ public:
 
     /// The page for a GetNetworkInfo reply. @p extended: advanced controls, which
     /// add the server's feature list (MFC NetworkInfoDlg.cpp:182).
-    /// @p promo: with the VPN pitch (off for Copy Info)
-    [[nodiscard]] static QString infoHtml(const QCborMap& info, bool extended, bool promo = true);
+    /// @p promo: with the VPN pitch (off for Copy Info). @p hostnameOf: as for ed3kHtml()
+    [[nodiscard]] static QString infoHtml(const QCborMap& info, bool extended, bool promo = true,
+                                          const std::function<QString(const QString&)>& hostnameOf = {});
     /// GetNetworkInfo "ed3k" block; empty for a core without it. @p compact: lines for
     /// the Server window's My Info instead of tables. @p hostnameOf: PTR name of an
-    /// own address, empty if none; set = a "Hostname:" row under IPv4 / IPv6
+    /// address, empty if none; set = a "Hostname:" row under IPv4 / IPv6, and relays
+    /// and served buddies by name
     [[nodiscard]] static QString ed3kHtml(const QCborMap& ed3k, bool compact = false,
                                           const std::function<QString(const QString&)>& hostnameOf = {});
     /// GetNetworkInfo "shared": per network with @p extended, else combined
@@ -43,7 +46,8 @@ public:
 
 private:
     void requestNetworkInfo();
-    void populateInfo(const QCborMap& info);
+    /// @p refresh: redraw of the page shown (a name came in); keeps the scroll position
+    void populateInfo(const QCborMap& info, bool refresh = false);
     static QString formatNumber(qint64 value);
     /// the index node dialled or held (§11): ed3k's eD2K server section
     static QString ed3kIndexHtml(const QCborArray& links, bool compact);
@@ -55,6 +59,8 @@ private:
     QTextBrowser* m_browser = nullptr;
     QString m_anchor;
     QString m_copyHtml;   ///< page without the VPN pitch, for Copy Info
+    QCborMap m_info;      ///< last GetNetworkInfo reply
+    HostnameResolver m_resolver;   ///< ed3k: own addresses, relays, served buddies
 };
 
 } // namespace eMule

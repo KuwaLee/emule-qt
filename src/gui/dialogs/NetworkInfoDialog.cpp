@@ -11,6 +11,7 @@
 
 #include "IpcMessage.h"
 #include "prefs/Preferences.h"
+#include "app/UiState.h"
 #include "controls/LocalTextBrowser.h"
 #include "utils/DialogSizing.h"
 #include "utils/StringUtils.h"
@@ -23,6 +24,7 @@
 #include <QHostAddress>
 #include <QLocale>
 #include <QPointer>
+#include <QScrollBar>
 #include <QToolButton>
 #include <QTextBrowser>
 #include <QTimer>
@@ -124,6 +126,9 @@ NetworkInfoDialog::NetworkInfoDialog(IpcClient* ipc, QWidget* parent, const QStr
     buttonBox->addButton(copyButton, QDialogButtonBox::ActionRole);
     layout->addWidget(buttonBox);
 
+    m_resolver.setEnabled(theUiState.resolvePeerHostnames());
+    connect(&m_resolver, &HostnameResolver::resolved, this, [this] { populateInfo(m_info, true); });
+
     m_browser->setHtml(tr("<i>Loading...</i>"));
     requestNetworkInfo();
 
@@ -165,17 +170,33 @@ QString NetworkInfoDialog::formatNumber(qint64 value)
     return QLocale().toString(value);
 }
 
-void NetworkInfoDialog::populateInfo(const QCborMap& info)
+void NetworkInfoDialog::populateInfo(const QCborMap& info, bool refresh)
 {
-    m_browser->setHtml(infoHtml(info, thePrefs.showExtControls()));
-    m_copyHtml = infoHtml(info, thePrefs.showExtControls(), false);
+    m_info = info;
+    // ed3k addresses the page names; looked up once, the page redrawn as names come in
+    QStringList addresses;
+    const auto hostnameOf = [&](const QString& address) {
+        addresses.append(address);
+        return m_resolver.hostname(address);
+    };
+    QScrollBar* bar = m_browser->verticalScrollBar();
+    const int pos = bar->value();
+    m_browser->setHtml(infoHtml(info, thePrefs.showExtControls(), true, hostnameOf));
+    m_copyHtml = infoHtml(info, thePrefs.showExtControls(), false, hostnameOf);
+    m_resolver.sync(addresses);
+    if (refresh) {
+        // setHtml() jumps to the top
+        bar->setValue(pos);
+        return;
+    }
     if (m_anchor.isEmpty())
         return;
     // after layout, else the anchor's position is not known yet
     QTimer::singleShot(0, this, [this] { m_browser->scrollToAnchor(m_anchor); });
 }
 
-QString NetworkInfoDialog::infoHtml(const QCborMap& info, bool extended, bool promo)
+QString NetworkInfoDialog::infoHtml(const QCborMap& info, bool extended, bool promo,
+                                    const std::function<QString(const QString&)>& hostnameOf)
 {
     QString html;
     html.reserve(4096);
@@ -480,7 +501,7 @@ QString NetworkInfoDialog::infoHtml(const QCborMap& info, bool extended, bool pr
     }
     html += QStringLiteral("</table>");
 
-    html += ed3kHtml(info.value(QStringLiteral("ed3k")).toMap());
+    html += ed3kHtml(info.value(QStringLiteral("ed3k")).toMap(), false, hostnameOf);
     html += bitTorrentHtml(info.value(QStringLiteral("bt")).toMap());
 
     // -----------------------------------------------------------------------
@@ -578,6 +599,16 @@ QString NetworkInfoDialog::ed3kHtml(const QCborMap& ed3k, bool compact,
     const bool router = ed3k.value(QStringLiteral("router")).toBool();
     html += fmt.row(tr("Router:"), router ? tr("Yes") : tr("No"));
 
+    // "name:port" of a relay / leaf once its PTR name is in, else the address as sent
+    const auto peerText = [&](const QString& endpoint) {
+        if (hostnameOf) {
+            const AddressPort e = splitEndpoint(endpoint);
+            if (const QString host = hostnameOf(e.host); !host.isEmpty())
+                return (e.port != 0 ? QStringLiteral("%1:%2").arg(host).arg(e.port) : host).toHtmlEscaped();
+        }
+        return endpoint.toHtmlEscaped();
+    };
+
     // relays = the Kad buddy (§9.4): held while not open in a family; like MFC's Buddy
     // row, hidden for an open node without any
     QCborArray relays = ed3k.value(QStringLiteral("relays4")).toArray();
@@ -588,7 +619,7 @@ QString NetworkInfoDialog::ed3kHtml(const QCborMap& ed3k, bool compact,
         for (const QCborValue& v : relays) {
             const QCborMap r = v.toMap();
             const QString node = r.value(QStringLiteral("node")).toString().left(8);
-            html += fmt.row({}, QStringLiteral("%1 (%2)").arg(r.value(QStringLiteral("address")).toString().toHtmlEscaped(),
+            html += fmt.row({}, QStringLiteral("%1 (%2)").arg(peerText(r.value(QStringLiteral("address")).toString()),
                                                        node.toHtmlEscaped()));
         }
     }
@@ -599,7 +630,7 @@ QString NetworkInfoDialog::ed3kHtml(const QCborMap& ed3k, bool compact,
         html += fmt.row(tr("Buddies served:"), QString::number(leaves.size()));
         for (const QCborValue& v : leaves) {
             const QCborMap l = v.toMap();
-            html += fmt.row({}, QStringLiteral("%1 (%2)").arg(l.value(QStringLiteral("address")).toString().toHtmlEscaped(),
+            html += fmt.row({}, QStringLiteral("%1 (%2)").arg(peerText(l.value(QStringLiteral("address")).toString()),
                                                        l.value(QStringLiteral("node")).toString().left(8).toHtmlEscaped()));
         }
     }
