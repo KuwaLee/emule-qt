@@ -819,7 +819,10 @@ void TransferPanel::onDownloadContextMenu(const QPoint& pos)
             QList<Ed3kLinkMenu::File> files;
             for (const DownloadRow* d : selectedDls)
                 files.append({d->hash, d->fileName, d->fileSize});
-            Ed3kLinkMenu::addActions(m_downloadMenu, this, m_ipc, files);
+            // "ed3k Links..." is a tab of File Details, as "eD2K Links..." is
+            Ed3kLinkMenu::addActions(m_downloadMenu, this, m_ipc, files, [this, allHashes] {
+                fetchAndShowFileDetails(allHashes, FileDetailDialog::Ed3kLink);
+            });
         }
     }
     // was: "ed3k Sets..." here on every file; now a button of the ed3k Kad window (global)
@@ -2695,6 +2698,7 @@ void TransferPanel::fetchAndShowFileDetails(const QStringList& rows,
             if (--pending->outstanding > 0 || pending->files.isEmpty())
                 return;
             auto* dlg = new FileDetailDialog(pending->files, tab, this);
+            dlg->setIpc(m_ipc);   // the ed3k Link tab
             connectCommentFilter(dlg, m_ipc);
             connectCommentPosting(dlg, m_ipc);   // one Apply for all (#123)
             QStringList shown;
@@ -3889,6 +3893,11 @@ void TransferPanel::removeSelectedDownloads()
 QStringList TransferPanel::categoryNames() const
 {
     return m_categoryTabBar ? m_categoryTabBar->categoryNames() : QStringList();
+}
+
+std::function<void(std::function<void(int, const QStringList&)>)> TransferPanel::newCategoryFn() const
+{
+    return m_categoryTabBar ? m_categoryTabBar->newCategoryFn() : nullptr;
 }
 
 void TransferPanel::cleanupSelectedDownloadNames()
