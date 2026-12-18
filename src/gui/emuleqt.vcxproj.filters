@@ -289,6 +289,9 @@
     <ClCompile Include="utils\FolderLister.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="utils\FileMissingNotice.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="utils\HostnameResolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -343,6 +346,9 @@
     <ClCompile Include="utils\ContainerDrop.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="utils\LinkDrop.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="utils\Ed3kFolderFile.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -371,6 +377,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\BtI2pPage.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\BtSecurityPage.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\TorrentDetailsDialog.cpp">
@@ -700,6 +709,8 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\ArchivePreviewPage.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="dialogs\ArchivePreviewLoader.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -712,6 +723,9 @@
     <QtMoc Include="dialogs\SimilarFilesPanel.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <ClInclude Include="utils\SearchMethods.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="app\AutoStart.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -892,6 +906,9 @@
     <ClInclude Include="dialogs\RenameFileDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="utils\FileMissingNotice.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="utils\IpcFeedback.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -962,6 +979,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="utils\ContainerDrop.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="utils\LinkDrop.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="utils\Ed3kFolderFile.h">
@@ -1313,6 +1333,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\BtI2pPage.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\BtSecurityPage.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\TorrentDetailsDialog.h">

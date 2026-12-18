@@ -469,6 +469,12 @@ endif()
 # BitTorrent module (libtorrent)
 if(EMULE_BITTORRENT)
     emule_add_test(tst_BtSmoke      FOLDER "BitTorrent" LIBRARIES eMule::Bt)
+    # anti-leech rules and the torrents-only IP list (#336)
+    emule_add_test(tst_BtLeechRules FOLDER "BitTorrent" LIBRARIES eMule::Bt)
+    emule_add_test(tst_BtUploadFilter FOLDER "BitTorrent"
+        SOURCES tst_BtUploadFilter.cpp "${CMAKE_SOURCE_DIR}/src/daemon/BtUploadFilter.cpp"
+        LIBRARIES eMule::Bt)
+    target_include_directories(tst_BtUploadFilter PRIVATE "${CMAKE_SOURCE_DIR}/src/daemon")
     # Torrent Creator (#191)
     emule_add_test(tst_BtTorrentCreator FOLDER "BitTorrent" LIBRARIES eMule::Bt)
     # two sessions on loopback: no network, so no "live" label
@@ -944,12 +950,14 @@ emule_add_test(tst_TransferToolbar FOLDER "GUI"
 target_include_directories(tst_TransferToolbar PRIVATE "${CMAKE_SOURCE_DIR}/src/gui")
 target_link_libraries(tst_TransferToolbar PRIVATE eMule::Core Qt6::Widgets)
 
-# Windows tray icon: lost by the shell, put back
-emule_add_test(tst_TrayIconWin FOLDER "GUI"
-    SOURCES tst_TrayIconWin.cpp
-            "${CMAKE_SOURCE_DIR}/src/gui/utils/TrayIconWin.cpp")
-target_include_directories(tst_TrayIconWin PRIVATE "${CMAKE_SOURCE_DIR}/src/gui")
-target_link_libraries(tst_TrayIconWin PRIVATE eMule::Core Qt6::Widgets)
+# Windows tray icon: lost by the shell, put back (Windows-only API)
+if(WIN32)
+    emule_add_test(tst_TrayIconWin FOLDER "GUI"
+        SOURCES tst_TrayIconWin.cpp
+                "${CMAKE_SOURCE_DIR}/src/gui/utils/TrayIconWin.cpp")
+    target_include_directories(tst_TrayIconWin PRIVATE "${CMAKE_SOURCE_DIR}/src/gui")
+    target_link_libraries(tst_TrayIconWin PRIVATE eMule::Core Qt6::Widgets)
+endif()
 
 # Kad window: graph of one incoming request
 emule_add_test(tst_KadIncomingGraph FOLDER "GUI"
@@ -1059,7 +1067,18 @@ emule_add_test(tst_Ed3kSetsDialog FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/DialogSizing.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/controls/ContentScrollArea.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/app/IpcClient.cpp"
-            "${CMAKE_SOURCE_DIR}/src/gui/app/KnownCores.cpp")
+            "${CMAKE_SOURCE_DIR}/src/gui/app/KnownCores.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/dialogs/FolderPickerDialog.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/controls/FileCheckButtons.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/StatusBarNotifier.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/controls/UsenetQueueModel.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/controls/FolderTreeModel.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/controls/TreeLoadSpinner.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/FolderLister.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/ClientIcons.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/FileTypeIcons.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/RatingIcons.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/DiskWaitWatch.cpp")
 target_include_directories(tst_Ed3kSetsDialog PRIVATE
     "${CMAKE_SOURCE_DIR}/src/gui"
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
@@ -1086,6 +1105,7 @@ target_link_libraries(tst_Ed3kProxyCacheView PRIVATE
 emule_add_test(tst_SharedHashingView FOLDER "Gui"
     SOURCES tst_SharedHashingView.cpp
             "${CMAKE_SOURCE_DIR}/src/gui/panels/SharedHashingView.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/FileMissingNotice.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/StatusBarNotifier.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/app/SkinColors.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/Appearance.cpp"
@@ -1142,6 +1162,7 @@ emule_add_test(tst_UsenetDetailsDialog FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/app/SkinColors.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/Appearance.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/UsenetDetailsDialog.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/FileMissingNotice.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/ArchivePreviewPage.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/ArchivePreviewLoader.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/ArchivePreviewFile.cpp"
@@ -1227,6 +1248,8 @@ if(EMULE_BITTORRENT)
                 "${CMAKE_SOURCE_DIR}/src/gui/utils/ClientIcons.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/controls/TorrentFileTree.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/controls/TorrentPieceGrid.cpp"
+                "${CMAKE_SOURCE_DIR}/src/gui/controls/TorrentProgressDelegate.cpp"
+                "${CMAKE_SOURCE_DIR}/src/gui/controls/BarShader.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/dialogs/TorrentDetailsDialog.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/dialogs/EditTrackersDialog.cpp"
                 # Torrent Creator (#191) and the folder picker it opens
@@ -1521,6 +1544,7 @@ if(EMULE_HOSTER_JD)
     emule_add_test(tst_HosterPanel FOLDER "Gui"
         SOURCES tst_HosterPanel.cpp
                 "${CMAKE_SOURCE_DIR}/src/gui/panels/HosterPanel.cpp"
+                "${CMAKE_SOURCE_DIR}/src/gui/utils/FileMissingNotice.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/panels/Ed3kProxyCacheView.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/panels/LinkGrabberPanel.cpp"
                 "${CMAKE_SOURCE_DIR}/src/gui/panels/HosterUploadsPanel.cpp"
@@ -1632,6 +1656,7 @@ emule_add_test(tst_OptionsDialogSizing FOLDER "Gui"
     SOURCES tst_OptionsDialogSizing.cpp
             "${CMAKE_SOURCE_DIR}/src/gui/app/SkinColors.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/Appearance.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/SpinBoxWidth.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/OptionsDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/CoreScriptDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/CoreConnectScript.cpp"
@@ -1643,6 +1668,7 @@ emule_add_test(tst_OptionsDialogSizing FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/HosterIcons.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/controls/OptionsTree.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/BtI2pPage.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/dialogs/BtSecurityPage.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/ClientIcons.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/Ed3kFilterPage.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/Ed3kSellPage.cpp"
@@ -1719,6 +1745,15 @@ target_include_directories(tst_NzbDrop PRIVATE
     "${CMAKE_SOURCE_DIR}/src/gui"
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
 target_link_libraries(tst_NzbDrop PRIVATE Qt6::Widgets)
+
+# Links and collections in a drop.
+emule_add_test(tst_LinkDrop FOLDER "Gui"
+    SOURCES tst_LinkDrop.cpp
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/LinkDrop.cpp")
+target_include_directories(tst_LinkDrop PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/gui"
+    "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
+target_link_libraries(tst_LinkDrop PRIVATE eMule::Core Qt6::Widgets)
 
 # What waits for the daemon on a cold start. ExternalLinkHandler owns one of these
 # but cannot be tested itself — it reaches MainWindow — so the waiting rules were
@@ -1911,6 +1946,7 @@ emule_add_test(tst_SmallScreenDialogs FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/FitDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/FirstStartWizard.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/MetaAccountDialog.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/SpinBoxWidth.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/OptionsDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/CoreScriptDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/CoreConnectScript.cpp"
@@ -1920,6 +1956,7 @@ emule_add_test(tst_SmallScreenDialogs FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/HosterIcons.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/controls/OptionsTree.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/BtI2pPage.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/dialogs/BtSecurityPage.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/ClientIcons.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/Ed3kFilterPage.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/Ed3kSellPage.cpp"
@@ -1968,6 +2005,7 @@ emule_add_test(tst_SmallScreenDialogs FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/Ed3kSetsDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/UsenetArchiveEntryDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/UsenetDetailsDialog.cpp"
+            "${CMAKE_SOURCE_DIR}/src/gui/utils/FileMissingNotice.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/dialogs/WebLinksDialog.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/Ed2kLinkImporter.cpp"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/TorrentLinks.cpp"
@@ -2013,6 +2051,7 @@ emule_add_test(tst_LogWidget FOLDER "Gui"
             "${CMAKE_SOURCE_DIR}/src/gui/utils/Appearance.cpp")
 target_include_directories(tst_LogWidget PRIVATE
     "${CMAKE_SOURCE_DIR}/src/gui"
+    "${CMAKE_SOURCE_DIR}/src/ipc"
     "${CMAKE_SOURCE_DIR}/src/core"
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
 target_link_libraries(tst_LogWidget PRIVATE eMule::Core Qt6::Widgets)
@@ -2064,7 +2103,8 @@ target_link_libraries(tst_TaskbarProgress PRIVATE Qt6::Widgets)
 # Its numbers, summed over every network by the daemon
 emule_add_test(tst_DownloadProgress FOLDER "Ipc"
     SOURCES tst_DownloadProgress.cpp "${CMAKE_SOURCE_DIR}/src/daemon/DownloadProgress.cpp"
-    LIBRARIES eMule::Core)
+            "${CMAKE_SOURCE_DIR}/src/daemon/UsenetBridge.cpp"
+    LIBRARIES eMule::Core eMule::Usenet)
 target_include_directories(tst_DownloadProgress PRIVATE "${CMAKE_SOURCE_DIR}/src/daemon")
 
 # Link codec shared by the Server Info, chat and IRC panes — header-only, so nothing

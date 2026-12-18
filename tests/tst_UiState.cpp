@@ -24,6 +24,7 @@ private slots:
     void initTestCase();
 
     void roundTrip_searchAndTransferKeys();
+    void closedRoomTabs_roundTrip();
     void fallbacks_whenNeverSaved();
     void resolvePeerHostnames_roundTrip();
     void language_roundTripAndFallback();
@@ -88,6 +89,33 @@ void tst_UiState::resolvePeerHostnames_roundTrip()
     UiState disabled;
     disabled.load(cfg.path());
     QVERIFY(!disabled.resolvePeerHostnames());
+}
+
+// a closed ed3k room tab stays closed after a restart, until it is opened again
+void tst_UiState::closedRoomTabs_roundTrip()
+{
+    const QString a(32, u'1');   // all digits: must not come back as a number
+    const QString b = QStringLiteral("00e5abcdef");
+    QTemporaryDir cfg;
+    {
+        UiState s;
+        s.load(cfg.path());
+        s.setRoomTabClosed(a, true);
+        s.setRoomTabClosed(b, true);
+        s.save();
+    }
+    {
+        UiState s;
+        s.load(cfg.path());
+        QVERIFY(s.roomTabClosed(a));
+        QVERIFY(s.roomTabClosed(b));
+        s.setRoomTabClosed(a, false);
+        s.save();
+    }
+    UiState r;
+    r.load(cfg.path());
+    QVERIFY(!r.roomTabClosed(a));
+    QVERIFY(r.roomTabClosed(b));
 }
 
 void tst_UiState::fallbacks_whenNeverSaved()
