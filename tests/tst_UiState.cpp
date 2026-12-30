@@ -11,6 +11,7 @@
 #include <QHeaderView>
 #include <QMainWindow>
 #include <QScreen>
+#include <QSplitter>
 #include <QStandardItemModel>
 #include <QTreeView>
 #include <QSettings>
@@ -28,6 +29,7 @@ private slots:
 
     void roundTrip_searchAndTransferKeys();
     void closedRoomTabs_roundTrip();
+    void closedSidebars_roundTripAndLegacy();
     void fallbacks_whenNeverSaved();
     void resolvePeerHostnames_roundTrip();
     void language_roundTripAndFallback();
@@ -44,6 +46,7 @@ private slots:
     void mainWindowPosition_offScreenRoundTrip();
     void dialogSizes_roundTripAndClear();
     void dialogSizes_legacyOptionsKeysImported();
+    void serverHorzSplitter_roundTrip();
     void lowIdHintDisabled_reachesDiskWithoutExplicitSave();
     void lowIdHintDisabled_survivesStaleSecondWindow();
 
@@ -59,6 +62,34 @@ void tst_UiState::initTestCase()
     // Same code path on every OS, and never the real plist / registry / ~/.config
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_legacyDir.path());
+}
+
+void tst_UiState::closedSidebars_roundTripAndLegacy()
+{
+    QTemporaryDir cfg;
+    {
+        UiState s;
+        s.load(cfg.path());
+        QVERIFY(!s.sidebarClosed(QStringLiteral("torrents")));
+        s.setSidebarClosed(QStringLiteral("torrents"), true);
+        s.save();
+    }
+    {
+        UiState r;
+        r.load(cfg.path());
+        QVERIFY(r.sidebarClosed(QStringLiteral("torrents")));
+        QVERIFY(!r.sidebarClosed(QStringLiteral("transfers")));
+    }
+    // the key of the time only Transfers had one
+    QTemporaryDir old;
+    QFile f(old.filePath(QStringLiteral("uistate.yml")));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("showDownloadToolbar: false\n");
+    f.close();
+    UiState r;
+    r.load(old.path());
+    QVERIFY(r.sidebarClosed(QStringLiteral("transfers")));
+    QVERIFY(!r.sidebarClosed(QStringLiteral("torrents")));
 }
 
 void tst_UiState::roundTrip_searchAndTransferKeys()
@@ -563,6 +594,48 @@ void tst_UiState::lowIdHintDisabled_survivesStaleSecondWindow()
     UiState r;
     r.load(cfg.path());
     QVERIFY(r.lowIdHintDisabled());
+}
+
+// The My Info column of the Server window keeps its dragged width over a restart.
+void tst_UiState::serverHorzSplitter_roundTrip()
+{
+    struct Splitter : QSplitter {
+        Splitter() : QSplitter(Qt::Horizontal)
+        {
+            // as in ServerPanel::setupUi
+            setChildrenCollapsible(false);
+            addWidget(new QWidget);
+            addWidget(new QWidget);
+            setStretchFactor(0, 4);
+            setStretchFactor(1, 1);
+        }
+        using QSplitter::moveSplitter;
+    };
+
+    QTemporaryDir cfg;
+    QList<int> dragged;
+    {
+        UiState s;
+        s.load(cfg.path());
+        Splitter sp;
+        s.bindServerHorzSplitter(&sp);
+        sp.resize(1000, 400);
+        sp.show();
+        const QList<int> initial = sp.sizes();
+        sp.moveSplitter(600, 1);
+        dragged = sp.sizes();
+        QVERIFY(dragged != initial);
+        s.save();
+    }
+    BackgroundFileWriter::instance().flush();
+
+    UiState r;
+    r.load(cfg.path());
+    Splitter sp;
+    r.bindServerHorzSplitter(&sp);   // before the window has its size
+    sp.resize(1000, 400);
+    sp.show();
+    QCOMPARE(sp.sizes(), dragged);
 }
 
 QTEST_MAIN(tst_UiState)

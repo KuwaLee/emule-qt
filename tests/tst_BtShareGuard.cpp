@@ -5,6 +5,7 @@
 #include "utils/BackgroundFileWriter.h"
 #include "BtFileIndex.h"
 #include "BtShareGuard.h"
+#include "LandedCategories.h"
 #include "LandedFiles.h"
 #include "SharedFileOrigins.h"
 #include "files/SharedFileList.h"
@@ -22,6 +23,7 @@ class tst_BtShareGuard : public QObject {
     Q_OBJECT
 
 private slots:
+    void landedCategories_waitOverARestart();
     void fileIndex_folderTorrentCoversEachFile();
     void unfinished_blocksTheWholeContent();
     void magnetWithoutMetadata_blocksNothing();
@@ -418,6 +420,16 @@ void tst_BtShareGuard::landedFiles_followARename()
     LandedFiles again(list);
     again.load();
     QCOMPARE(again.paths(), QStringList{QStringLiteral("/share/new.bin")});
+
+    // several at once, as given and in another form; the rest keeps its order
+    const QString umlaut = QStringLiteral("/in/\u00dcber.bin");
+    again.add({umlaut, QStringLiteral("/in/c.bin"), QStringLiteral("/in/d.bin"), QStringLiteral("/in/e.bin")});
+    again.remove({QStringLiteral("/in/c.bin"), QStringLiteral("/in//sub/../d.bin"), QStringLiteral("/in/none.bin")});
+    QCOMPARE(again.paths(), (QStringList{QStringLiteral("/share/new.bin"), umlaut, QStringLiteral("/in/e.bin")}));
+    QCOMPARE(again.size(), 3);
+    QVERIFY(again.contains(umlaut));
+    again.rename(QStringLiteral("/in/./e.bin"), QStringLiteral("/in/f.bin"));
+    QCOMPARE(again.paths().last(), QStringLiteral("/in/f.bin"));
 }
 
 void tst_BtShareGuard::sharedFileOrigins_keptByHash()
@@ -474,6 +486,32 @@ void tst_BtShareGuard::fileIndex_folderTorrentCoversEachFile()
     QCOMPARE(idx.remove(QStringLiteral("t2")).size(), 1);
     QVERIFY(idx.torrentsOf(files.at(0)).isEmpty());
     QVERIFY(idx.remove(QStringLiteral("t2")).isEmpty());
+}
+
+void tst_BtShareGuard::landedCategories_waitOverARestart()
+{
+    eMule::testing::TempDir dir;
+    const QString list = dir.filePath(QStringLiteral("landed_categories.txt"));
+    const QString a = QStringLiteral("/data/My Show/a b.mkv"), b = QStringLiteral("/data/b.mkv"), c = QStringLiteral("/data/c.mkv");
+    {
+        LandedCategories cats;
+        cats.load(list);
+        cats.note({a, b}, 2);
+        cats.note({c}, 1);
+        cats.note({QStringLiteral("/data/none.mkv")}, 0);
+        QCOMPARE(cats.size(), 3);
+        QCOMPARE(cats.take(b), 2);
+        QCOMPARE(cats.take(b), 0);   // once
+        cats.save();
+        BackgroundFileWriter::instance().flush();
+    }
+    LandedCategories cats;
+    cats.load(list);
+    QCOMPARE(cats.size(), 2);
+    cats.remap({{0, 0}, {2, 1}});   // 1 deleted, 2 is 1 now
+    QCOMPARE(cats.take(a), 1);
+    QCOMPARE(cats.take(c), 0);
+    BackgroundFileWriter::instance().flush();
 }
 
 QTEST_GUILESS_MAIN(tst_BtShareGuard)

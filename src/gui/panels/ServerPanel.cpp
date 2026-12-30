@@ -167,6 +167,7 @@ void ServerPanel::setIpcClient(IpcClient* client)
             m_ed2kClientID   = static_cast<uint32_t>(info.value(QStringLiteral("clientID")).toInteger());
             m_ed2kServerName = info.value(QStringLiteral("serverName")).toString();
             m_ed2kPublicIP   = static_cast<uint32_t>(info.value(QStringLiteral("publicIP")).toInteger());
+            m_ed2kPublicCC   = info.value(QStringLiteral("publicIPCC")).toString();
             m_ed2kObfuscated = info.value(QStringLiteral("obfuscated")).toBool();
             m_ed2kServerDesc    = info.value(QStringLiteral("serverDescription")).toString();
             m_ed2kServerAddr    = info.value(QStringLiteral("serverAddress")).toString();
@@ -191,6 +192,7 @@ void ServerPanel::setIpcClient(IpcClient* client)
             m_kadUdpFirewalled = info.value(QStringLiteral("udpFirewalled")).toBool();
             m_kadUdpVerified   = info.value(QStringLiteral("udpVerified")).toBool();
             m_kadIP         = static_cast<uint32_t>(info.value(QStringLiteral("ip")).toInteger());
+            m_kadCC         = info.value(QStringLiteral("ipCC")).toString();
             m_kadId         = static_cast<uint32_t>(info.value(QStringLiteral("id")).toInteger());
             m_kadInternPort = static_cast<uint16_t>(info.value(QStringLiteral("internPort")).toInteger());
             m_kadExternPort = static_cast<uint16_t>(info.value(QStringLiteral("externPort")).toInteger());
@@ -940,6 +942,7 @@ QWidget* ServerPanel::createControlsPanel()
     m_infoView->document()->setDocumentMargin(0);
     // Copy as HTML/Markdown/plain text, the VPN pitch left out
     RichTextCopy::install(m_infoView, [this] { return m_infoCopyHtml; });
+    connect(CountryFlagsNotifier::instance(), &CountryFlagsNotifier::changed, this, &ServerPanel::refreshMyInfo);
     refreshMyInfo();
     // My Info fills the rest of the full-height column, as in MFC
     layout->addWidget(m_infoView, 1);
@@ -1031,7 +1034,8 @@ void ServerPanel::refreshMyInfo()
             html += sp + tr("IP:Port:") + QStringLiteral("\t") + tr("Unknown") + QStringLiteral("<br>");
         else
         {
-            html += sp + tr("IP:Port:") + QStringLiteral("\t") + QStringLiteral("%1:%2").arg(fmtIPSwap(pubIP)).arg(thePrefs.port()) + QStringLiteral("<br>");
+            html += sp + tr("IP:Port:") + QStringLiteral("\t") + CountryFlags::flagHtml(m_ed2kPublicCC)
+                  + QStringLiteral("%1:%2").arg(fmtIPSwap(pubIP)).arg(thePrefs.port()) + QStringLiteral("<br>");
             addHostname(fmtIPSwap(pubIP));
         }
         addVpn();
@@ -1101,7 +1105,7 @@ void ServerPanel::refreshMyInfo()
             // IP:Port (Kad IP has first octet in MSB, same as QHostAddress)
             if (m_kadIP != 0) {
                 html += sp + tr("IP:Port:") + QStringLiteral("\t%1:%2<br>")
-                        .arg(fmtIP(m_kadIP)).arg(thePrefs.udpPort());
+                        .arg(CountryFlags::flagHtml(m_kadCC) + fmtIP(m_kadIP)).arg(thePrefs.udpPort());
                 addHostname(fmtIP(m_kadIP));
             }
             // ID (numeric)
@@ -1144,8 +1148,8 @@ void ServerPanel::refreshMyInfo()
         return;
     m_infoHtml = html;
     // the pitch is a block that replaced a <br>
-    m_infoCopyHtml = TextLinks::withRealHrefs(
-        vpn.isEmpty() ? html : QString(html).replace(vpn, QStringLiteral("<br>")));
+    m_infoCopyHtml = TextLinks::withRealHrefs(CountryFlags::withoutFlagHtml(
+        vpn.isEmpty() ? html : QString(html).replace(vpn, QStringLiteral("<br>"))));
     // setHtml() jumps to the top and drops the selection; keep both on periodic refreshes
     QScrollBar* bar = m_infoView->verticalScrollBar();
     const int pos = bar->value();
@@ -1351,6 +1355,7 @@ void ServerPanel::requestKadStatus()
         m_kadUdpFirewalled = status.value(QStringLiteral("udpFirewalled")).toBool();
         m_kadUdpVerified   = status.value(QStringLiteral("udpVerified")).toBool();
         m_kadIP         = static_cast<uint32_t>(status.value(QStringLiteral("ip")).toInteger());
+        m_kadCC         = status.value(QStringLiteral("ipCC")).toString();
         m_kadId         = static_cast<uint32_t>(status.value(QStringLiteral("id")).toInteger());
         m_kadInternPort = static_cast<uint16_t>(status.value(QStringLiteral("internPort")).toInteger());
         m_kadExternPort = static_cast<uint16_t>(status.value(QStringLiteral("externPort")).toInteger());
@@ -1379,6 +1384,7 @@ void ServerPanel::requestServerState()
         m_ed2kClientID   = static_cast<uint32_t>(info.value(QStringLiteral("clientID")).toInteger());
         m_ed2kServerName = info.value(QStringLiteral("serverName")).toString();
         m_ed2kPublicIP   = static_cast<uint32_t>(info.value(QStringLiteral("publicIP")).toInteger());
+        m_ed2kPublicCC   = info.value(QStringLiteral("publicIPCC")).toString();
         m_ed2kObfuscated = info.value(QStringLiteral("obfuscated")).toBool();
         m_ed2kServerDesc    = info.value(QStringLiteral("serverDescription")).toString();
         m_ed2kServerAddr    = info.value(QStringLiteral("serverAddress")).toString();
@@ -1410,9 +1416,16 @@ void ServerPanel::requestNetworkInfo()
         const auto publicIP = ed2k.contains(QStringLiteral("publicIP"))
             ? static_cast<uint32_t>(ed2k.value(QStringLiteral("publicIP")).toInteger())
             : m_ed2kPublicIP;
-        if (ed3k == m_ed3kInfo && shared == m_sharedInfo && publicIP == m_ed2kPublicIP)
+        // countries can come later too, with the database
+        const QString publicCC = ed2k.value(QStringLiteral("publicIPCC")).toString();
+        const QCborMap kad = info.value(QStringLiteral("kad")).toMap();
+        const QString kadCC = kad.contains(QStringLiteral("ipCC")) ? kad.value(QStringLiteral("ipCC")).toString() : m_kadCC;
+        if (ed3k == m_ed3kInfo && shared == m_sharedInfo && publicIP == m_ed2kPublicIP
+            && publicCC == m_ed2kPublicCC && kadCC == m_kadCC)
             return;
         m_ed2kPublicIP = publicIP;
+        m_ed2kPublicCC = publicCC;
+        m_kadCC = kadCC;
         m_ed3kInfo = std::move(ed3k);
         m_sharedInfo = std::move(shared);
         // a server naming a connected index node is emphasised like the eD2K one
@@ -1921,6 +1934,8 @@ void ServerPanel::resetConnectionState()
     m_ed2kConnected = m_ed2kConnecting = m_ed2kFirewalled = m_ed2kLowID = false;
     m_ed2kClientID = 0;
     m_ed2kPublicIP = 0;
+    m_ed2kPublicCC.clear();
+    m_kadCC.clear();
     m_kadRunning = m_kadConnected = m_kadFirewalled = false;
     m_kadUdpFirewalled = m_kadUdpVerified = false;
     m_kadIP = m_kadId = 0;

@@ -4,6 +4,7 @@
 
 #include "utils/ClientIcons.h"
 #include "app/SkinIcons.h"
+#include "prefs/Preferences.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -14,6 +15,8 @@
 #include <QPen>
 #include <QPixmap>
 #include <QStringList>
+
+#include <utility>
 
 namespace eMule {
 
@@ -42,6 +45,9 @@ void greyShadow(QImage& img)
         }
     }
 }
+
+/// @p base with a candidate file's badge: a guess (amber "?") or a proven one (green check)
+QIcon withCandidateBadge(const QIcon& base, bool proven);
 
 } // namespace
 
@@ -124,6 +130,11 @@ Ed3kJoin ed3kJoinOf(const QString& tag)
     if (tag == QLatin1String("hoster"))
         return Ed3kJoin::Hoster;
     return Ed3kJoin::None;
+}
+
+QIcon ed2kNetworkIcon()
+{
+    return skinIcon(QStringLiteral(":/icons/Kad.ico"));
 }
 
 QIcon ed3kNetworkIcon(bool anonymous)
@@ -318,15 +329,21 @@ QIcon sourceStateIcon(SourceStateIcon kind)
 
 BuddyRole buddyRoleOf(const QString& token)
 {
-    return token == QLatin1String("served") ? BuddyRole::Served
-         : token == QLatin1String("ours")   ? BuddyRole::Ours
-                                            : BuddyRole::None;
+    return token == QLatin1String("served")   ? BuddyRole::Served
+         : token == QLatin1String("served4")  ? BuddyRole::ServedV4
+         : token == QLatin1String("served6")  ? BuddyRole::ServedV6
+         : token == QLatin1String("served46") ? BuddyRole::ServedBoth
+         : token == QLatin1String("ours")     ? BuddyRole::Ours
+                                              : BuddyRole::None;
 }
 
 QIcon withBuddyIcon(const QIcon& base, BuddyRole role)
 {
     switch (role) {
-    case BuddyRole::Served: return iconPair(base, skinIcon(QStringLiteral(":/icons/BuddyServed.ico")));
+    case BuddyRole::Served:
+    case BuddyRole::ServedV4:
+    case BuddyRole::ServedV6:
+    case BuddyRole::ServedBoth: return iconPair(base, skinIcon(QStringLiteral(":/icons/BuddyServed.ico")));
     case BuddyRole::Ours:   return iconPair(base, skinIcon(QStringLiteral(":/icons/BuddyOurs.ico")));
     case BuddyRole::None:   break;
     }
@@ -337,8 +354,14 @@ QString buddyText(BuddyRole role, bool ed3k)
 {
     switch (role) {
     case BuddyRole::Served:
-        return ed3k ? QCoreApplication::translate("ClientIcons", "We are a relay (buddy) for this firewalled node")
+        return ed3k ? QCoreApplication::translate("ClientIcons", "We are a relay (buddy) for this node")
                     : QCoreApplication::translate("ClientIcons", "We are the buddy of this firewalled client");
+    case BuddyRole::ServedV4:
+    case BuddyRole::ServedV6:
+        return QCoreApplication::translate("ClientIcons", "We are a relay (buddy) for this node over %1")
+            .arg(role == BuddyRole::ServedV4 ? QStringLiteral("IPv4") : QStringLiteral("IPv6"));
+    case BuddyRole::ServedBoth:
+        return QCoreApplication::translate("ClientIcons", "We are a relay (buddy) for this node over IPv4 and IPv6");
     case BuddyRole::Ours:
         return ed3k ? QCoreApplication::translate("ClientIcons", "Our relay (buddy): other nodes reach us through it")
                     : QCoreApplication::translate("ClientIcons", "Our buddy: other clients reach us through it");
@@ -393,6 +416,28 @@ std::optional<TransferNet> transferNetOf(Ed3kJoin network)
     return std::nullopt;
 }
 
+QStringList networkTags(const QCborArray& list)
+{
+    QStringList out;
+    for (const QCborValue& v : list)
+        if (const QString tag = v.toString(); !tag.isEmpty() && !out.contains(tag))
+            out.append(tag);
+    return out;
+}
+
+void appendNetworks(QList<TransferNet>& nets, const QStringList& tags)
+{
+    const auto add = [&nets](TransferNet n) {
+        if (!nets.contains(n))
+            nets.append(n);
+    };
+    if (tags.contains(QLatin1String("ed2k")))
+        add(TransferNet::Ed2k);
+    for (const Ed3kJoin j : {Ed3kJoin::Torrent, Ed3kJoin::Usenet, Ed3kJoin::Hoster})
+        if (const auto net = transferNetOf(j); net && std::ranges::any_of(tags, [j](const QString& tag) { return ed3kJoinOf(tag) == j; }))
+            add(*net);
+}
+
 QIcon transferNetsIcon(const QList<TransferNet>& nets)
 {
     if (nets.isEmpty())
@@ -401,26 +446,34 @@ QIcon transferNetsIcon(const QList<TransferNet>& nets)
     static quint64 skinSeen = 0;
     if (SkinIcons::instance().changedSince(skinSeen))
         cache.clear();
+    // eD2K and its Kad share the blue globe: drawn once (the tooltip names both)
+    QList<TransferNet> drawn = nets;
+    if (nets.contains(TransferNet::Ed2k))
+        drawn.removeAll(TransferNet::Kad);
     QString key;
-    for (const TransferNet n : nets)
+    for (const TransferNet n : std::as_const(drawn))
         key += QChar(u'a' + static_cast<int>(n));
     if (const auto it = cache.constFind(key); it != cache.cend())
         return *it;
 
     const auto iconOf = [](TransferNet n) {
         switch (n) {
-        case TransferNet::Ed2k:     return skinIcon(QStringLiteral(":/icons/ClientCompatible.ico"));
-        case TransferNet::Ed3k:     return ed3kClientIcon();
-        case TransferNet::Ed3kAnon: return ed3kClientIcon(true);
+        // was: the client icons; now the networks' own (Kad window, ed3k tab)
+        case TransferNet::Ed2k:
+        case TransferNet::Kad:      return ed2kNetworkIcon();
+        case TransferNet::Ed3k:     return ed3kNetworkIcon();
+        case TransferNet::Ed3kAnon: return ed3kNetworkIcon(true);
         case TransferNet::Torrent:  return networkClientIcon(Ed3kJoin::Torrent);
         case TransferNet::Usenet:   return networkClientIcon(Ed3kJoin::Usenet);
         case TransferNet::Hoster:   return networkClientIcon(Ed3kJoin::Hoster);
         case TransferNet::Public:   return skinIcon(QStringLiteral(":/icons/Global.ico"));
         case TransferNet::I2p:      return i2pIcon();
-        case TransferNet::CandEd2k:    return candidateClientIcon(CandidateNet::Ed2k, true);
-        case TransferNet::CandEd3k:    return candidateClientIcon(CandidateNet::Ed3k, true);
-        case TransferNet::CandTorrent: return candidateClientIcon(CandidateNet::Torrent, true);
-        case TransferNet::Kad:      return skinIcon(QStringLiteral(":/icons/Kad.ico"));
+        case TransferNet::CandEd2k:        return withCandidateBadge(ed2kNetworkIcon(), true);
+        case TransferNet::CandEd3k:        return withCandidateBadge(ed3kNetworkIcon(), true);
+        case TransferNet::CandTorrent:     return candidateClientIcon(CandidateNet::Torrent, true);
+        case TransferNet::CandEd2kTest:    return withCandidateBadge(ed2kNetworkIcon(), false);
+        case TransferNet::CandEd3kTest:    return withCandidateBadge(ed3kNetworkIcon(), false);
+        case TransferNet::CandTorrentTest: return candidateClientIcon(CandidateNet::Torrent, false);
         case TransferNet::Web:      return skinIcon(QStringLiteral(":/icons/Web.ico"));
         }
         return QIcon();
@@ -428,14 +481,14 @@ QIcon transferNetsIcon(const QList<TransferNet>& nets)
     constexpr int kSize = 16;
     constexpr int kStep = 18;   // 2 px apart
     constexpr int kDpr = 2;     // no widget here; Qt scales per screen
-    const int width = kSize + static_cast<int>(nets.size() - 1) * kStep;
+    const int width = kSize + static_cast<int>(drawn.size() - 1) * kStep;
     QPixmap pm(QSize(width, kSize) * kDpr);
     pm.setDevicePixelRatio(kDpr);
     pm.fill(Qt::transparent);
     {
         QPainter p(&pm);
         int x = 0;
-        for (const TransferNet n : nets) {
+        for (const TransferNet n : std::as_const(drawn)) {
             iconOf(n).paint(&p, QRect(x, 0, kSize, kSize));
             x += kStep;
         }
@@ -458,14 +511,34 @@ QString transferNetsText(const QList<TransferNet>& nets)
         case TransferNet::Hoster:   names << networkName(Ed3kJoin::Hoster); break;
         case TransferNet::Public:   names << QCoreApplication::translate("ClientIcons", "Public"); break;
         case TransferNet::I2p:      names << QStringLiteral("I2P"); break;
-        case TransferNet::CandEd2k:    names << QCoreApplication::translate("ClientIcons", "eD2K candidate"); break;
-        case TransferNet::CandEd3k:    names << QCoreApplication::translate("ClientIcons", "ed3k candidate"); break;
-        case TransferNet::CandTorrent: names << QCoreApplication::translate("ClientIcons", "BitTorrent candidate"); break;
+        case TransferNet::CandEd2k:
+        case TransferNet::CandEd2kTest: names << QCoreApplication::translate("ClientIcons", "eD2K candidate"); break;
+        case TransferNet::CandEd3k:
+        case TransferNet::CandEd3kTest: names << QCoreApplication::translate("ClientIcons", "ed3k candidate"); break;
+        case TransferNet::CandTorrent:
+        case TransferNet::CandTorrentTest: names << QCoreApplication::translate("ClientIcons", "BitTorrent candidate"); break;
         case TransferNet::Kad:      names << QStringLiteral("Kad"); break;
         case TransferNet::Web:      names << QCoreApplication::translate("ClientIcons", "Web"); break;
         }
     }
     return names.join(QStringLiteral(", "));
+}
+
+QVariant transferNetsCell(const QList<TransferNet>& nets, int role, const QString& names)
+{
+    switch (role) {
+    case Qt::DecorationRole:
+        return thePrefs.showNetworkNames() ? QVariant() : QVariant(transferNetsIcon(nets));
+    case Qt::DisplayRole:
+        if (!thePrefs.showNetworkNames())
+            return {};
+        [[fallthrough]];
+    case Qt::ToolTipRole:
+    case Qt::UserRole:
+        return names.isEmpty() ? transferNetsText(nets) : names;
+    default:
+        return {};
+    }
 }
 
 std::optional<CandidateNet> candidateNetOf(const QString& token)
@@ -492,38 +565,7 @@ QIcon candidateClientIcon(CandidateNet net, bool proven)
     const QIcon base = net == CandidateNet::Ed2k   ? skinIcon(QStringLiteral(":/icons/ClientCompatible.ico"))
                        : net == CandidateNet::Ed3k ? ed3kClientIcon()
                                                    : networkClientIcon(Ed3kJoin::Torrent);
-    constexpr int kSize = 16;
-    constexpr int kDpr = 2;   // no widget here; Qt scales per screen
-    QPixmap pm(QSize(kSize, kSize) * kDpr);
-    pm.setDevicePixelRatio(kDpr);
-    pm.fill(Qt::transparent);
-    {
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        base.paint(&p, QRect(0, 0, kSize, kSize));
-        // the badge: a guess (amber "?") or a proven one (green check), bottom right
-        const QRectF badge(7.5, 7.5, 8, 8);
-        p.setPen(QPen(Qt::white, 1.0));
-        p.setBrush(proven ? QColor(0x2e, 0x9e, 0x3e) : QColor(0xe0, 0x9a, 0x10));
-        p.drawEllipse(badge);
-        QPen mark(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        p.setPen(mark);
-        p.setBrush(Qt::NoBrush);
-        if (proven) {
-            const QPointF check[] = {{9.6, 11.6}, {11.0, 13.0}, {13.6, 10.0}};
-            p.drawPolyline(check, 3);
-        } else {
-            QPainterPath q;
-            q.moveTo(10.2, 10.4);
-            q.cubicTo(10.2, 8.9, 13.4, 8.9, 13.4, 10.4);
-            q.cubicTo(13.4, 11.5, 11.8, 11.4, 11.8, 12.6);
-            p.drawPath(q);
-            p.setPen(Qt::NoPen);
-            p.setBrush(Qt::white);
-            p.drawEllipse(QPointF(11.8, 14.0), 0.7, 0.7);
-        }
-    }
-    QIcon icon(pm);
+    const QIcon icon = withCandidateBadge(base, proven);
     cache.insert(key, icon);
     return icon;
 }
@@ -546,7 +588,8 @@ QList<TransferCandidate> TransferCandidate::listOf(const QCborArray& list)
         if (!net)
             continue;
         out.append(TransferCandidate{*net, m.value(QStringLiteral("proven")).toBool(), m.value(QStringLiteral("name")).toString(),
-                                     m.value(QStringLiteral("bytes")).toInteger()});
+                                     m.value(QStringLiteral("bytes")).toInteger(),
+                                     m.value(QStringLiteral("rate")).toInteger() > 0});
     }
     return out;
 }
@@ -559,21 +602,32 @@ QString candidatesText(const QList<TransferCandidate>& list)
     return lines.join(u'\n');
 }
 
-TransferNet transferNetOf(CandidateNet net)
+TransferNet transferNetOf(CandidateNet net, bool proven)
 {
     switch (net) {
-    case CandidateNet::Ed2k:    return TransferNet::CandEd2k;
-    case CandidateNet::Ed3k:    return TransferNet::CandEd3k;
+    case CandidateNet::Ed2k:    return proven ? TransferNet::CandEd2k : TransferNet::CandEd2kTest;
+    case CandidateNet::Ed3k:    return proven ? TransferNet::CandEd3k : TransferNet::CandEd3kTest;
     case CandidateNet::Torrent: break;
     }
-    return TransferNet::CandTorrent;
+    return proven ? TransferNet::CandTorrent : TransferNet::CandTorrentTest;
 }
 
 void appendCandidateNets(QList<TransferNet>& nets, const QList<TransferCandidate>& list)
 {
-    for (const TransferCandidate& c : list)
-        if (const TransferNet n = transferNetOf(c.net); !nets.contains(n))
+    for (const TransferCandidate& c : list) {
+        const bool proven = std::ranges::any_of(list, [&c](const TransferCandidate& o) { return o.net == c.net && o.proven; });
+        const TransferNet n = transferNetOf(c.net, proven);
+        if (nets.contains(n))
+            continue;
+        // was: ed3k drawn twice, joined and candidate
+        const auto joined = c.net == CandidateNet::Ed3k
+            ? std::ranges::find_if(nets, [](TransferNet o) { return o == TransferNet::Ed3k || o == TransferNet::Ed3kAnon; })
+            : nets.end();
+        if (joined != nets.end())
+            *joined = n;
+        else
             nets << n;
+    }
 }
 
 Ed3kJobSource Ed3kJobSource::fromCbor(const QCborMap& m)
@@ -621,5 +675,49 @@ QString Ed3kJobSource::toolTip() const
         lines << QCoreApplication::translate("ClientIcons", "File: %1").arg(fileName);
     return lines.join(u'\n');
 }
+
+// ---------------------------------------------------------------------------
+// Private
+// ---------------------------------------------------------------------------
+
+namespace {
+
+QIcon withCandidateBadge(const QIcon& base, bool proven)
+{
+    constexpr int kSize = 16;
+    constexpr int kDpr = 2;   // no widget here; Qt scales per screen
+    QPixmap pm(QSize(kSize, kSize) * kDpr);
+    pm.setDevicePixelRatio(kDpr);
+    pm.fill(Qt::transparent);
+    {
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        base.paint(&p, QRect(0, 0, kSize, kSize));
+        // the badge: a guess (amber "?") or a proven one (green check), bottom right
+        const QRectF badge(7.5, 7.5, 8, 8);
+        p.setPen(QPen(Qt::white, 1.0));
+        p.setBrush(proven ? QColor(0x2e, 0x9e, 0x3e) : QColor(0xe0, 0x9a, 0x10));
+        p.drawEllipse(badge);
+        QPen mark(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(mark);
+        p.setBrush(Qt::NoBrush);
+        if (proven) {
+            const QPointF check[] = {{9.6, 11.6}, {11.0, 13.0}, {13.6, 10.0}};
+            p.drawPolyline(check, 3);
+        } else {
+            QPainterPath q;
+            q.moveTo(10.2, 10.4);
+            q.cubicTo(10.2, 8.9, 13.4, 8.9, 13.4, 10.4);
+            q.cubicTo(13.4, 11.5, 11.8, 11.4, 11.8, 12.6);
+            p.drawPath(q);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::white);
+            p.drawEllipse(QPointF(11.8, 14.0), 0.7, 0.7);
+        }
+    }
+    return QIcon(pm);
+}
+
+} // namespace
 
 } // namespace eMule

@@ -1,6 +1,7 @@
 /// @file tst_TorrentListModel.cpp
 /// @brief The Torrents tab's row model: decode, upsert/remove, sort, state names.
 
+#include "prefs/Preferences.h"
 #include "controls/FolderTreeModel.h"
 #include "controls/RowReply.h"
 #include "controls/SortableItems.h"
@@ -8,6 +9,7 @@
 #include "controls/TorrentProgressDelegate.h"
 #include "utils/ShareRatio.h"
 
+#include <QScopeGuard>
 #include <QAbstractItemModelTester>
 #include <QCborArray>
 #include <QCborMap>
@@ -54,6 +56,7 @@ class tst_TorrentListModel : public QObject {
 
 private slots:
     void decodesRow();
+    void trackerColumn();
     void missingNameFallsBack();
     void upsertAndRemove();
     void setRowsMergesByKey();
@@ -433,6 +436,11 @@ void tst_TorrentListModel::filesInFolders()
     std::ranges::sort(under);
     QCOMPARE(under, (QList<int>{1, 2, 3}));
     QCOMPARE(model.filesUnder(srt), (QList<int>{3}));
+    // Open Folder: a file's folder, a folder itself, below the save path
+    QCOMPARE(model.folderOf(srt), QStringLiteral("Show/S1/subs"));
+    QCOMPARE(model.folderOf(s1), QStringLiteral("Show/S1"));
+    QCOMPARE(model.folderOf(model.index(0, 0, t)), QStringLiteral("Show"));
+    QVERIFY(model.folderOf(t).isEmpty());
     QVERIFY(model.filesUnder(t).isEmpty());
     QCOMPARE(s1.siblingAtColumn(TorrentListModel::ColSize).data(Qt::UserRole).toLongLong(), 100);
     QCOMPARE(s1.siblingAtColumn(TorrentListModel::ColDone).data(Qt::UserRole).toLongLong(), 40);
@@ -519,6 +527,27 @@ void tst_TorrentListModel::networksColumn()
     QCOMPARE(torrentRowFromCbor(m).i2pMode, 1);
     QCOMPARE(TorrentListModel().headerData(TorrentListModel::ColNetworks, Qt::Horizontal).toString(),
              QStringLiteral("Networks"));
+
+    // Display option: names instead of the icons
+    TorrentListModel model;
+    model.setRows({torrentRowFromCbor(m)});
+    const QModelIndex cell = model.index(0, TorrentListModel::ColNetworks);
+    QCOMPARE(cell.data().toString(), QString());
+    thePrefs.setShowNetworkNames(true);
+    const auto restore = qScopeGuard([] { thePrefs.setShowNetworkNames(false); });
+    QCOMPARE(cell.data().toString(), QStringLiteral("I2P, ed3k"));
+    QVERIFY(!cell.data(Qt::DecorationRole).isValid());
+}
+
+void tst_TorrentListModel::trackerColumn()
+{
+    QCborMap m = row(QStringLiteral("bt:v1:AA"), QStringLiteral("a"), 10, 0, 3);
+    const QString url = QStringLiteral("udp://t.example:80/announce");
+    m.insert(QStringLiteral("tracker"), url);
+    TorrentListModel model;
+    model.setRows({torrentRowFromCbor(m)});
+    QCOMPARE(model.data(model.index(0, TorrentListModel::ColTracker), Qt::DisplayRole).toString(), url);
+    QCOMPARE(model.headerData(TorrentListModel::ColTracker, Qt::Horizontal).toString(), QStringLiteral("Tracker"));
 }
 
 QTEST_MAIN(tst_TorrentListModel)

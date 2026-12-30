@@ -8,6 +8,8 @@
 
 #include "IpcMessage.h"
 
+#include "utils/HeapEstimate.h"
+
 #include <QByteArray>
 #include <QCborArray>
 #include <QCborMap>
@@ -41,6 +43,11 @@ void setBootstrap(ed3k::Ed3kBootstrap* bootstrap);
 /// DaemonApp, null when absent.
 void setEd2kJoin(ed3k::Ed3kEd2kJoin* join);
 void setShared(ed3k::Ed3kShared* shared);
+/// Statistics > Memory: `memEd3kShares`, bytes; no key without ed3k.
+void insertMemory(QCborMap& stats);
+/// For the memory log: the shares, and what the engine tells of itself; empty without ed3k.
+[[nodiscard]] HeapEstimate::Parts memoryParts();
+[[nodiscard]] HeapEstimate::Parts engineMemoryParts();
 
 /// File Details of an eD2K download (16 B MD4): `ed3kEnabled` (join on); while the file is
 /// tracked also `ed3kTracked`, `ed3kSearching`, `ed3kRoot` (hex), `ed3kPair` (0 unknown,
@@ -52,7 +59,7 @@ void appendDownloadInfo(QCborMap& details, const QByteArray& md4);
 [[nodiscard]] QByteArray rootOfFile(const QByteArray& raw);
 /// The ed3k root (32 B) a joint eD2K download of @p md4 fetches from; empty: none.
 [[nodiscard]] QByteArray jointRoot(const QByteArray& md4);
-/// Download row of @p md4: `ed3kSources`, `ed3kA4af` of its joint root, when above 0.
+/// Download row of @p md4: `ed3kSources`, `ed3kTransferring`, `ed3kA4af` of its joint root, when above 0.
 void appendJointCounts(QCborMap& row, const QByteArray& md4);
 /// ed3k or a candidate feeds this eD2K download: its row changes without the PartFile.
 [[nodiscard]] bool feedsDownload(const QByteArray& md4);
@@ -99,6 +106,10 @@ void appendCandidateDownloading(QCborArray& out);
 [[nodiscard]] bool connectWanted();
 void setConnectWanted(bool on);
 
+/// Wanted, but waits for the core to load (shared eD2K UDP socket): `starting` in the replies.
+/// Inline: the bridges built alone in tests read it too.
+inline bool nodeStarting = false;
+
 /// Whether an opcode is one of the ed3k blocks (1000-1049, 1100-1149).
 [[nodiscard]] bool isEd3kRequest(Ipc::IpcMsgType type);
 
@@ -117,6 +128,8 @@ bool handleRequest(const Ipc::IpcMessage& msg, const std::function<void(const Ip
 /// GetEd3kStatus, also what PushEd3kStatus carries (keys in IpcProtocol.h). Rates come
 /// from the running BandwidthCoordinator (0 without one).
 [[nodiscard]] QCborMap statusToCbor();
+/// Connected, but no port of the node is reachable from outside.
+[[nodiscard]] bool firewalled();
 /// GetEd3kStatus "hide" (batch 15, hops.md §1): {on, running, nodeId (8 hex), hops, paths,
 /// built, waitingForHops, anonFiles}; empty without a session.
 [[nodiscard]] QCborMap hideToCbor();

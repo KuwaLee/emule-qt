@@ -221,7 +221,10 @@ QByteArray readBlob(const QString& path)
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return {};
-    return f.readAll();
+    // readAll leaves 8 KB behind the few hundred bytes of a record, and hundreds are kept
+    QByteArray data = f.readAll();
+    data.squeeze();
+    return data;
 }
 
 bool writeBlob(const QString& path, std::span<const std::byte> data)
@@ -271,10 +274,9 @@ void flushBlobWrites()
 
 void flushBlobWritesOnStop(const QString& stateDir)
 {
-    if (shuttingDown())
-        BackgroundFileWriter::instance().flushUnder(stateDir);
-    else
-        BackgroundFileWriter::instance().flush();
+    // was: every write unless the app shuts down; a settings save stops the node too and hung
+    // for good behind one .part.met on a dead cloud mount
+    BackgroundFileWriter::instance().flushUnder(stateDir);
 }
 
 bool blobWriteFailed(const QString& path)

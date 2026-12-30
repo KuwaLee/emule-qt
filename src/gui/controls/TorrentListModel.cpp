@@ -39,6 +39,7 @@ QList<TransferNet> torrentNetworks(const TorrentRow& r)
         nets << TransferNet::I2p;
     if (r.ed3kJoined)
         nets << TransferNet::Ed3k;
+    appendNetworks(nets, r.otherNets);
     appendCandidateNets(nets, r.candidates);   // #320
     return nets;
 }
@@ -151,6 +152,7 @@ TorrentRow torrentRowFromCbor(const QCborMap& m)
     r.progress = m.value(QLatin1StringView("progress")).toDouble();
     r.moveProgress = m.value(QLatin1StringView("moveProgress")).toDouble(-1);
     r.category = std::max(0, i32("category"));
+    r.tracker = m.value(QStringLiteral("tracker")).toString();
     r.rateDown = i64("rateDown");
     r.rateUp = i64("rateUp");
     r.peers = i32("peers");
@@ -170,6 +172,7 @@ TorrentRow torrentRowFromCbor(const QCborMap& m)
     r.i2p = flag("i2p");
     r.i2pMode = i32("i2pMode", r.i2p ? 1 : 0);   // older core: the flag alone
     r.ed3kJoined = flag("ed3kJoined");
+    r.otherNets = networkTags(m.value(QLatin1StringView("ed3kNets")).toArray());
     r.candidates = TransferCandidate::listOf(m.value(QLatin1StringView("candidates")).toArray());   // #320
     r.addedAt = i64("addedAt");
     r.completedAt = i64("completedAt");
@@ -295,6 +298,8 @@ QVariant TorrentListModel::data(const QModelIndex& index, int role) const
 
     switch (role) {
     case Qt::DisplayRole:
+        if (index.column() == ColNetworks)
+            return transferNetsCell(torrentNetworks(*r), role);
         return displayData(*r, index.column());
     case Qt::UserRole:
         return sortData(*r, index.column());
@@ -305,7 +310,7 @@ QVariant TorrentListModel::data(const QModelIndex& index, int role) const
             return r->numFiles > 1 ? folder : fileTypeIconForName(r->name);
         }
         if (index.column() == ColNetworks)
-            return transferNetsIcon(torrentNetworks(*r));
+            return transferNetsCell(torrentNetworks(*r), role);
         return {};
     case Qt::TextAlignmentRole:
         switch (index.column()) {
@@ -372,6 +377,7 @@ QVariant TorrentListModel::headerData(int section, Qt::Orientation orientation, 
     case ColDownloaded: return tr("Downloaded");
     case ColNetworks:  return tr("Networks");
     case ColCategory:  return tr("Category");
+    case ColTracker:   return tr("Tracker");
     default:           return {};
     }
 }
@@ -544,6 +550,22 @@ QList<int> TorrentListModel::filesUnder(const QModelIndex& index) const
     return out;
 }
 
+QString TorrentListModel::folderOf(const QModelIndex& index) const
+{
+    if (const TorrentFileRow* file = fileAt(index))
+        return file->path.left(std::max<qsizetype>(0, file->path.lastIndexOf(u'/')));
+    const int node = nodeOf(index);
+    if (node < 0)
+        return {};
+    // the tree leaves the common root out
+    const FileSet* set = fileSetOf(index);
+    QStringList paths;
+    paths.reserve(qsizetype(set->files.size()));
+    for (const TorrentFileRow& f : set->files)
+        paths.append(f.path);
+    return paths.value(0).left(commonRootLength(paths)) + set->tree.nodes.at(node).path;
+}
+
 bool TorrentListModel::hasFiles(const QString& id) const
 {
     const int row = rowOf(id);
@@ -670,6 +692,7 @@ QVariant TorrentListModel::displayData(const TorrentRow& r, int column) const
         if (r.category <= 0)
             return QString();
         return r.category < m_categoryNames.size() ? m_categoryNames.at(r.category) : QString::number(r.category);
+    case ColTracker:         return r.tracker;
     default:
         return {};
     }
@@ -703,6 +726,7 @@ QVariant TorrentListModel::sortData(const TorrentRow& r, int column) const
     case ColDownloaded:      return QVariant::fromValue(r.downloaded);
     case ColNetworks:        return transferNetsText(torrentNetworks(r));
     case ColCategory:        return r.category;   // the user's tab order, as Transfers
+    case ColTracker:         return r.tracker;
     default:           return {};
     }
 }

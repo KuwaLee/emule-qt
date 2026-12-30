@@ -4,6 +4,7 @@
 
 #include "utils/BackgroundFileWriter.h"
 #include "Ed3kBootstrap.h"
+#include "Ed3kCold.h"
 #include "Ed3kLan.h"
 #include "Ed3kPlumbing.h"
 #include "Ed3kSession.h"
@@ -14,14 +15,20 @@
 #include "prefs/Preferences.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
 #include <array>
+#include <chrono>
 #include <memory>
+#include <semaphore>
+#include <span>
+#include <utility>
 
 using namespace eMule;
 using namespace eMule::ed3k;
@@ -64,6 +71,7 @@ class tst_Ed3kPlumbing : public QObject {
     Q_OBJECT
 
 private slots:
+    void coldPartsAreMadeByWritesAlone();
     void extensionNamesMapToBits();
     void extOffReachesTheEngine();
     void nickGoesToTheEngine();
@@ -71,6 +79,7 @@ private slots:
     void nodesLinkParsedAndBuilt();
     void advertisedIPv6FollowsThePin();
     void filterStateKeptAcrossRestart();
+    void stopDoesNotWaitForOtherFolders();
     void lanNodesFindEachOther();
     void lanOffWithThePref();
     void nodesLinkRefusedWithoutAGui();
@@ -83,6 +92,35 @@ void tst_Ed3kPlumbing::cleanup()
 {
     IPv6SourcePin::setPinAddress(Address());
     QTest::qWait(10);
+}
+
+void tst_Ed3kPlumbing::coldPartsAreMadeByWritesAlone()
+{
+    struct Part {
+        int n = 7;
+        QString text;
+    };
+    Cold<Part> a;
+    QCOMPARE(a->n, 7);   // a read sees the default and makes nothing
+    QVERIFY((*a).text.isEmpty());
+    QVERIFY(!a);
+    QVERIFY(!a.get());
+    a.edit().n = 8;
+    QVERIFY(a);
+    const Cold<Part> b = a;   // deep
+    a.edit().n = 9;
+    QCOMPARE(b->n, 8);
+    QCOMPARE(a->n, 9);
+    a = std::nullopt;
+    QVERIFY(!a);
+    QCOMPARE(a->n, 7);
+    a = b;
+    QCOMPARE(a->n, 8);
+    const auto taken = std::exchange(a, std::nullopt);
+    QVERIFY(!a);
+    QCOMPARE(taken->n, 8);
+    a.reset();
+    QCOMPARE(sizeof(a), sizeof(void*));
 }
 
 void tst_Ed3kPlumbing::extensionNamesMapToBits()
@@ -241,6 +279,35 @@ void tst_Ed3kPlumbing::filterStateKeptAcrossRestart()
     QVERIFY(namesAfter);
     QCOMPARE(bytes(*namesAfter), namesBefore);
     again.stop();
+}
+
+// a settings save restarts the node: it hung for good behind one .part.met on a dead cloud mount
+void tst_Ed3kPlumbing::stopDoesNotWaitForOtherFolders()
+{
+    QTemporaryDir dir;
+    QTemporaryDir temp;
+    QVERIFY(dir.isValid() && temp.isValid());
+    auto& writer = eMule::BackgroundFileWriter::instance();
+    std::binary_semaphore stuck{0};
+    const auto release = qScopeGuard([&] {
+        stuck.release();
+        writer.flush();
+    });
+    const QString met = temp.filePath(QStringLiteral("a.hoster.part.met"));
+    const QString state = QDir(stateDir(dir.path())).filePath(QStringLiteral("probe.dat"));
+    writer.write(met, "m", [&stuck](const QString&, const QByteArray&) {
+        (void)stuck.try_acquire_for(std::chrono::seconds(10));   // without the fix: slow, not for good
+        return true;
+    });
+    Ed3kSession s;
+    QVERIFY(s.start(loopback(dir.path())));
+    writeBlobLater(state, std::as_bytes(std::span{"state", 5}));
+    QElapsedTimer took;
+    took.start();
+    s.stop();
+    QVERIFY2(took.elapsed() < 5000, qPrintable(QString::number(took.elapsed())));
+    QVERIFY(QFile::exists(state));   // its own files are on disk
+    QVERIFY(writer.outstanding().contains(met));
 }
 
 // lan-discovery.md §1 between two nodes; the sockets by hand (the core leaves loopback out,

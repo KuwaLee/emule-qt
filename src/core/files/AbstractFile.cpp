@@ -332,13 +332,15 @@ void AbstractFile::addKadNote(const QByteArray& publisherId, uint8 rating,
 {
     // Last note from a publisher wins — re-running a NOTES lookup must refresh
     // that peer's entry, not append a second copy of it.
-    m_kadNotesCache[publisherId] = KadNote{rating, comment, name};
+    if (!m_kadNotesCache)
+        m_kadNotesCache = std::make_unique<std::map<QByteArray, KadNote>>();
+    (*m_kadNotesCache)[publisherId] = KadNote{rating, comment, name};
     updateFileRatingCommentAvail(true);
 }
 
 void AbstractFile::clearKadNotes()
 {
-    m_kadNotesCache.clear();
+    m_kadNotesCache.reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +493,10 @@ const Tag* AbstractFile::getTag(const QByteArray& tagName) const
 
 void AbstractFile::addTagUnique(Tag tag)
 {
+    // Counted but never written, it made the next load take the following record's bytes
+    // for it: known.met was lost from there on and hashed again at every start
+    if (!tag.isWritable())
+        return;
     for (auto& existing : m_tags) {
         bool nameMatch = false;
         if (existing.nameId() != 0 && existing.nameId() == tag.nameId())

@@ -42,6 +42,9 @@ public:
     /// and served buddies by name
     [[nodiscard]] static QString ed3kHtml(const QCborMap& ed3k, bool compact = false,
                                           const std::function<QString(const QString&)>& hostnameOf = {});
+    /// Behind NAT in every family known, no router duty and no reach test still running.
+    /// @p ed3k: the ed3k status map; shared with the status bar
+    [[nodiscard]] static bool ed3kFirewalled(const QCborMap& ed3k);
     /// GetNetworkInfo "shared": per network with @p extended, else combined
     [[nodiscard]] static QString sharedHtml(const QCborMap& shared, bool extended, bool compact = false);
 

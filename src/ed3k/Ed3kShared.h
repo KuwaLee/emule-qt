@@ -19,10 +19,13 @@
 /// - Removed files are unshared and unpublished; a moved file keeps its root when its size
 ///   and date did not change.
 
+#include "Ed3kCold.h"
 #include "Ed3kDecline.h"
 #include "Ed3kJoinBase.h"
 
 #include "files/SideHasher.h"
+
+#include "utils/HeapEstimate.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -31,6 +34,7 @@
 #include <QString>
 #include <QTimer>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <ctime>
@@ -63,26 +67,30 @@ struct SharedEntry {
     std::uint64_t size = 0;
     /// the file's upload priority (the engine's queue: eMule's score)
     ::ed3k::UploadPriority priority = ::ed3k::UploadPriority::Normal;
-    /// the user's own rating (0 none, 1..5) and comment: its NOTE record (Protocol.md §10.7)
+    /// the user's own rating (0 none, 1..5) and comment (Extra): its NOTE record (Protocol.md §10.7)
     std::uint32_t rating = 0;
-    QString comment{};
     /// media length in seconds and kbit/s of its keyword record (FileInfo), 0 = unknown
     std::uint32_t duration = 0;
     std::uint32_t bitrate = 0;
-    /// media tags of its keyword record (FileInfo §5.4, cut to 128 B, codec 32 B); empty = unknown
-    QString artist{};
-    QString album{};
-    QString title{};
-    QString codec{};
-    /// hashed while eD2K was disabled (KnownFile::isEd3kOnly): no ed2k name, no ALIAS
-    bool ed3kOnly = false;
     /// the share list's date of it (secs, stat'ed off the main thread); 0 = unknown
     time_t fileDate = 0;
+    /// media tags of its keyword record (FileInfo §5.4, cut to 128 B, codec 32 B); empty = unknown
+    QString codec{};
+    /// what few files have: the rest of them, and the user's comment
+    struct Extra {
+        QString artist;
+        QString album;
+        QString title;
+        QString comment;
+    };
+    Cold<Extra> extra{};
+    /// hashed while eD2K was disabled (KnownFile::isEd3kOnly): no ed2k name, no ALIAS
+    bool ed3kOnly = false;
     /// PowerShare is on for it now (KnownFile::isPowerShared): the engine's queue serves its
     /// requesters first
     bool powerShared = false;
 
-    [[nodiscard]] bool hasNote() const { return rating != 0 || !comment.isEmpty(); }
+    [[nodiscard]] bool hasNote() const { return rating != 0 || !extra->comment.isEmpty(); }
 };
 
 /// The share list as Ed3kShared reads it: SharedFileList in the daemon
@@ -169,8 +177,18 @@ public:
     /// Hiding off for long enough (Ed3kHide::fallbackDue): files of the anonymous key are shared
     /// under the node key, a batch per call (once a minute). The number moved.
     int fallBackKeys();
+    /// files.staleRecordDays: hashes of files away with their drive are dropped after @p days; 0: never.
+    void setStaleDays(int days) { m_staleDays = days; }
+    /// Tests: epoch s for setStaleDays.
+    void setPruneClock(std::function<qint64()> now) { m_pruneClock = std::move(now); }
     /// Tests: an unreadable file is hashed again after @p ms (default kRehashMs).
     void setRehashDelay(int ms) { m_rehashMs = ms; }
+    /// Tests: entries of the hash cache, listed or not.
+    [[nodiscard]] std::size_t cachedHashes() const { return m_cache.size(); }
+    /// The files listed and their hash records, without packmule's own (estimate, a minute old at most).
+    [[nodiscard]] std::size_t memoryBytes() const;
+    /// The same by part, walked now (memory log).
+    [[nodiscard]] HeapEstimate::Parts memoryParts() const;
     /// Files hashed since construction (cache misses).
     [[nodiscard]] int hashCount() const { return m_hashCount; }
     /// Files listed, waiting for or in a hash, and open on the engine (published).
@@ -210,6 +228,10 @@ public:
     /// A file of @p pipeFrom bytes or more is hashed on its own thread (SideHashPipe).
     [[nodiscard]] SideHasherFactory sideHasherFactory(quint64 pipeFrom = kSidePipeFrom);
     static constexpr quint64 kSidePipeFrom = 16ull << 20;
+    /// The hash of the finished file at @p path, made while it was downloaded (a hoster's
+    /// stream): cached under its path until the share list names its MD4. No read of it then,
+    /// nor at the next start.
+    void keepHash(const QString& path, const FileHash& hashed);
     /// The index of the hash cache (shared-index.dat).
     [[nodiscard]] QString cachePath() const;
     /// The block values of the hash cache (shared-hashes.dat).
@@ -296,6 +318,7 @@ protected:
     void onDeclinedChanged() override;
 
 private:
+    using HashCheck = std::array<char, 16>;   ///< MD5
     /// What was hashed: the cache entry of one file.
     struct Hashed {
         QString path;
@@ -303,27 +326,34 @@ private:
         qint64 mtimeMs = 0;
         ::ed3k::Root root;
         ::ed3k::Bytes hashes;   ///< valid while inRam
-        bool inRam = false;     ///< false: on disk only (diskOffset)
         qint64 diskOffset = -1; ///< in shared-hashes.dat; -1: not stored
         quint32 diskLen = 0;
-        QByteArray diskCheck;   ///< MD5 of the stored values (a torn write reads as a miss)
+        bool inRam = false;     ///< false: on disk only (diskOffset)
+        HashCheck diskCheck{};  ///< MD5 of the stored values (a torn write reads as a miss)
         QByteArray ed2k{};      ///< eD2K hash of a path-keyed entry, when hashed for it
+        qint64 goneSinceS = 0;  ///< first found away with its folder (epoch s); 0: seen since
+    };
+    /// What names a published `ed2k` ALIAS record to take it back: its eD2K hash, size and root.
+    struct AliasOut {
+        std::array<char, 16> md4{};
+        ::ed3k::Root root;
+        std::uint64_t size = 0;
     };
     struct File {
         SharedEntry entry;
-        int member = -1;
         qint64 mtimeMs = 0;   ///< of the file when it was taken; kMtimeUnknown: stat'ed when hashed
+        Cold<AliasOut> alias;   ///< the ALIAS record published; missing: none. was: its bytes, name too
+        int member = -1;
+        int rehashTries = 0;    ///< hashes that failed (unreadable)
+        int aliasTries = 0;     ///< alias-only: refused as its root is not shared; the first retry is soon
         bool queued = false;  ///< waits for a hash
         bool shared = false;  ///< open on the engine, published
-        ::ed3k::Bytes alias;  ///< the ALIAS record published; empty: none
         bool keywords = false;  ///< published with Publish::Both
         // was: qint64 noteAtMs = 0; (packmule stores a kept note again by itself)
         bool notePublished = false;   ///< a NOTE record kept published
         bool declined = false;   ///< shared, not published: declined (decline.txt)
-        int rehashTries = 0;    ///< hashes that failed (unreadable)
         bool aliasOnly = false; ///< only its `ed2k` ALIAS (setAliasOnlyFiles), never served here
         bool aliasWaits = false;   ///< ALIAS refused (alias-only: its root not shared yet), tried again
-        int aliasTries = 0;        ///< alias-only: refused for that; the first retry is soon
         bool aliasQueued = false;  ///< in m_aliasPending: its `ed2k` ALIAS goes out with a batch
     };
 
@@ -357,6 +387,8 @@ private:
     /// Alias-only @p f: its `ed2k` ALIAS of @p h (no hash for eD2K: nothing). Its root not
     /// shared (yet): tried again by the priority timer.
     void publishAliasOnly(File& f, const Hashed& h);
+    /// The `ed2k` ALIAS of @p f went out.
+    static void noteAlias(File& f, const QByteArray& md4, std::uint64_t size, const ::ed3k::Root& root);
     /// The `ed2k` ALIAS of @p f taken back (any kind of entry).
     void withdrawAlias(File& f);
     /// @p f needs a read: alias-only wants an eD2K hash (only while ed2kHashing()).
@@ -365,6 +397,8 @@ private:
     void enqueueHash(File& f);
     /// one file per disk in flight
     void hashNext();
+    /// Queued, but its hash is known after all (its drive is back): shared, not read. false: hash it.
+    bool shareCached(const QByteArray& md4, const QString& path, const FileStat& stat, const QString& volume);
     void startHash(const QByteArray& md4, const QString& path, qint64 mtime, const QString& volume);
     /// files waiting, all disks
     [[nodiscard]] std::size_t hashQueueSize() const;
@@ -375,6 +409,10 @@ private:
     /// primeHash while stopped (an ed3k-only file hashed for its key, ed3k off): cached on
     /// disk for the next start, no second read then
     void primeStopped(const QByteArray& md4, const QString& path, qint64 mtimeMs, const FileHash& hashed);
+    /// keepHash once the file was stat'ed.
+    void keepDated(const QString& path, qint64 mtimeMs, const FileHash& hashed);
+    /// The entry kept under @p path when it is that file: moved to @p md4; nullptr: none.
+    Hashed* adoptPathEntry(const QByteArray& md4, const QString& path, std::uint64_t size, qint64 mtimeMs);
     /// primeStopped's index save, now (start/stop)
     void flushStoppedSave();
     /// @p hashed into the cache: values stored on disk first, then the index.
@@ -409,7 +447,18 @@ private:
     /// Unlisted entries whose file is gone: checked on a pool thread (after the list's full
     /// scan, at most every kPruneEveryMs), dropped in onCachePruned().
     void pruneCacheLater();
-    void onCachePruned(const std::vector<std::pair<QByteArray, QString>>& gone);
+    /// was: every missing path was dropped: an unplugged drive lost the hashes of all its files
+    enum class Unlisted { There, Deleted, Away };
+    struct PruneCheck {
+        QByteArray key;
+        QString path;
+        Unlisted found = Unlisted::There;
+    };
+    /// Deleted: the file is gone from a folder that is there. Away: its folder is missing or
+    /// empty (drive unplugged, share not mounted). Any thread.
+    [[nodiscard]] static Unlisted lookFor(const QString& path);
+    /// Deleted ones go, those away go after m_staleDays.
+    void onCachePruned(const std::vector<PruneCheck>& checked);
     /// Appends @p data (@p h's values) to shared-hashes.dat and notes where. false: not stored.
     bool storeHashes(Hashed& h, std::span<const std::byte> data) const;
     /// shared-index.dat of the entries stored on disk.
@@ -462,6 +511,7 @@ private:
     int m_nextMember = 0;
     /// md4 → what was hashed (loaded from shared-index.dat, kept while the path exists)
     std::map<QByteArray, Hashed> m_cache;
+    HeapEstimate::Cached m_memory;
     /// disk → md4s waiting; one file per disk in m_hashingVolumes
     std::map<QString, std::deque<QByteArray>> m_hashQueues;
     std::set<QString> m_hashingVolumes;
@@ -490,6 +540,8 @@ private:
     /// pruneCacheLater(): a check in flight; when the last one started (0: none yet)
     bool m_pruning = false;
     qint64 m_prunedAtMs = 0;
+    int m_staleDays = 365;
+    std::function<qint64()> m_pruneClock;   ///< tests: epoch s
     int m_rehashMs = kRehashMs;
     /// reported by sharedGone() (const), with what it saw: handled on the next turn
     mutable std::map<QByteArray, std::optional<FileStat>> m_suspects;

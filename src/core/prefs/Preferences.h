@@ -8,6 +8,7 @@
 /// Factory methods bridge to existing config structs (ObfuscationConfig,
 /// ProxySettings) used by already-ported modules.
 
+#include "files/SharedDirSet.h"
 #include "net/HttpValidators.h"
 #include "prefs/ArrInstance.h"
 #include "prefs/DownloadCategory.h"
@@ -286,11 +287,17 @@ struct Ed3kHosterPrefs {
     int accountCheckHours = 3;     ///< YAML only: logins (traffic left) of hosters with active downloads checked again; 0: never
     int maxItems = 50000;          ///< YAML only: hoster items (one per link, finished ones too) at most; more links are refused
     int maxSharedLinkFiles = 20000; ///< YAML only: finished files whose hoster links are handed out at most; the rest wait for room. Next node start
+    int writeBacklogMB = 64;       ///< YAML only: MiB waiting for one drive, all hoster downloads to it together, before they wait; 0: only the limit per file
     QString sharedPluginDir;       ///< YAML only: resolver plugins, updates, Java once for several instances; empty: per instance
     bool autoUpdate = true;        ///< ed3kHosterAutoUpdate: fetch newer resolver.zip from the update manifest
     int autoUpdateHours = 24;      ///< YAML only: manifest check interval
     QList<Ed3kHosterAccount> accounts; ///< ed3kHosterAccounts
     bool solversEnabled = true;    ///< ed3kHosterSolversEnabled: puzzles go to the solver services below first
+#ifdef EMULE_LOCAL_OCR_DEFAULT_ON
+    bool localOcr = true;          // .env EMULE_LOCAL_OCR_DEFAULT=1
+#else
+    bool localOcr = false;         ///< ed3kHosterLocalOcr: image puzzles to the local OCR before the user (EMULE_LOCAL_OCR builds)
+#endif
     /// ed3kHosterSolvers: captcha solver services (2captcha.com, ...); user empty for key-only ones
     QList<Ed3kHosterAccount> solvers;
     /// ed3kHosterDebridEnabled: links of hosters without an own premium login go through the multi-hosters below
@@ -666,7 +673,15 @@ public:
     void setFileCommentsFilePath(const QString& val);
 
     [[nodiscard]] QStringList sharedDirs() const;
+    /// The plain list, as is. A user's change goes through editSharedDirs().
     void setSharedDirs(const QStringList& val);
+    /// Shared folders whose new subfolders are shared too ("Share with Subdirectories")
+    [[nodiscard]] QStringList sharedDirsRecursive() const;
+    void setSharedDirsRecursive(const QStringList& val);
+    /// The list with its recursive folders and what was unshared below them, as one
+    [[nodiscard]] SharedDirSet sharedDirSet() const;
+    void setSharedDirSet(const SharedDirSet& val);
+    void editSharedDirs(const SharedDirsEdit& edit);
 
     /// May this directory be shared at all? Port of MFC CPreferences::IsShareableDirectory
     /// (srchybrid/Preferences.cpp:2578): the config directory and the temp directories
@@ -854,6 +869,11 @@ public:
     [[nodiscard]] bool logRawSocketPackets() const;
     void setLogRawSocketPackets(bool val);
 
+    /// What holds the core's RAM, in the verbose log every 10 min (MemoryLog). Default off.
+    [[nodiscard]] bool logMemoryUsage() const;
+    [[nodiscard]] bool wantsMemoryLog() const { return verbose() && logMemoryUsage(); }
+    void setLogMemoryUsage(bool val);
+
     [[nodiscard]] bool logWebServer() const;
     void setLogWebServer(bool val);
 
@@ -886,6 +906,11 @@ public:
     /// there first and waits for them instead of reading zeros (WebServer preview route).
     [[nodiscard]] bool downloadSeeking() const;
     void setDownloadSeeking(bool val);
+
+    /// With downloadSeeking: while nobody sends, a player passes the missing parts
+    /// instead of waiting in them (WebServer::passHoles).
+    [[nodiscard]] bool previewSkipsGaps() const;
+    void setPreviewSkipsGaps(bool val);
 
     [[nodiscard]] bool startNextPausedFile() const;
     void setStartNextPausedFile(bool val);
@@ -1026,6 +1051,15 @@ public:
     void setPowerShareKeywords(const QString& val);
     [[nodiscard]] uint32 powerShareSlotPercent() const;
     void setPowerShareSlotPercent(uint32 val);
+
+    /// Options > Advanced > Automation: a program run for each finished download (CompletionCommand.h).
+    [[nodiscard]] bool completionCommandEnabled() const;
+    void setCompletionCommandEnabled(bool val);
+    [[nodiscard]] QString completionCommand() const;
+    void setCompletionCommand(const QString& val);
+    /// CompletedDownload::Network bits
+    [[nodiscard]] uint32 completionCommandNetworks() const;
+    void setCompletionCommandNetworks(uint32 val);
 
     /// Open extra upload slots (up to twice the normal count) while the upload limit
     /// is not reached because the peers take too little. Off by default on purpose: extra
@@ -1717,6 +1751,15 @@ public:
     [[nodiscard]] int indexerCapsRefreshDays() const;
     void setIndexerCapsRefreshDays(int val);
 
+    /// The feed for Sonarr/Radarr gets IMDb ids, a file's other names as releases of
+    /// their own, the movie year behind the title, and a status list in the GUI.
+    [[nodiscard]] bool indexerEnhanceFeed() const;
+    void setIndexerEnhanceFeed(bool val);
+
+    /// RSS address feeds take ed2k:// and ed3k: file links too (IndexerFeedList).
+    [[nodiscard]] bool indexerFeedFileLinks() const;
+    void setIndexerFeedFileLinks(bool val);
+
     // -- BitTorrent ------------------------------------------------------------
     //
     // YAML block `bittorrent:`, IPC keys `bt*`. Consumed by the daemon-only
@@ -2128,6 +2171,11 @@ public:
     /// the node. IPC/REST key `ed3kForceOpen`.
     [[nodiscard]] bool ed3kForceOpen() const;
     void setEd3kForceOpen(bool val);
+    /// eD2K Kad's "UDP open" (tested by other clients) counts as proof for ed3k's IPv4: only
+    /// while both use one UDP port and one public endpoint. Live. Default on. IPC/REST
+    /// `ed3kKadOpenProof`.
+    [[nodiscard]] bool ed3kKadOpenProof() const;
+    void setEd3kKadOpenProof(bool val);
     /// While a player waits on an ed3k download (preview, seeking): few block requests per
     /// source, by its rate and the media bitrate, so a seek isn't stuck behind 16 old ranges
     /// (Protocol.md §12.6). YAML `ed3k.playFewRanges` only, no GUI. Default on.
@@ -2530,6 +2578,11 @@ public:
     [[nodiscard]] QStringList webServerCorsAllowedOrigins() const;
     void setWebServerCorsAllowedOrigins(const QStringList& val);
 
+    /// The website's API playground (emule-qt.org/pub/api/) may call the REST API: its
+    /// origin is on corsAllowedOrigins. Setting it leaves the other origins alone.
+    [[nodiscard]] bool webServerWebsitePlayground() const;
+    void setWebServerWebsitePlayground(bool val);
+
     [[nodiscard]] bool webServerUPnP() const;
     void setWebServerUPnP(bool val);
 
@@ -2861,6 +2914,12 @@ public:
     /// (unfinished part data, boundary dots), 2 simple linear bar (GUI enum DownloadBarMode).
     [[nodiscard]] int downloadBarMode() const;
     void setDownloadBarMode(int val);
+    /// Display > Obtained Parts of the upload lists as one plain bar with its percentage.
+    [[nodiscard]] bool simpleUploadBar() const;
+    void setSimpleUploadBar(bool val);
+    /// Display > Networks columns of all lists: names instead of icons.
+    [[nodiscard]] bool showNetworkNames() const;
+    void setShowNetworkNames(bool val);
     /// Display > date format (DateFormatMode): 0 OS locale, 1 language, 2 ISO. The GUI
     /// keeps its own copy in uistate.yml and sends it here for the web interface (#250).
     [[nodiscard]] int dateFormat() const;
@@ -2886,6 +2945,20 @@ public:
 
     [[nodiscard]] bool showCatTabInfos() const;
     void setShowCatTabInfos(bool val);
+
+    /// More categories than this: the rest leaves the tab bar for a drop-down list of all.
+    /// 0 = every category is a tab
+    static constexpr int kDefaultCategoryTabLimit = 5;
+    [[nodiscard]] int categoryTabLimit() const;
+    void setCategoryTabLimit(int val);
+
+    /// The drop-down list indents "TV/Anime" below "TV"
+    [[nodiscard]] bool categoryListGroups() const;
+    void setCategoryListGroups(bool val);
+    /// YAML only (display.categoryGroupSeparators): what splits a name into group and rest.
+    /// Blanks count (" - " leaves "tv-sonarr" alone); an empty list = no groups
+    [[nodiscard]] QStringList categoryGroupSeparators() const;
+    [[nodiscard]] static QStringList defaultCategoryGroupSeparators();
 
     [[nodiscard]] bool autoRemoveFinishedDownloads() const;
     void setAutoRemoveFinishedDownloads(bool val);

@@ -32,7 +32,9 @@
 #include "utils/FileDate.h"
 #include "utils/PathUtils.h"
 #include "utils/ShutdownFlag.h"
+#include "utils/FolderList.h"
 #include "utils/FolderMounts.h"
+#include "utils/SharedDirState.h"
 #include "utils/HashReads.h"
 #include "utils/Log.h"
 #include "utils/ArgStr.h"
@@ -401,6 +403,11 @@ bool SharedFileList::treeWalkPending() const
     return m_diskWorker && m_diskWorker->busy(QStringLiteral("tree"));
 }
 
+bool SharedFileList::recursiveWalkPending() const
+{
+    return m_diskWorker && m_diskWorker->busy(QStringLiteral("recursive"));
+}
+
 bool SharedFileList::diskJobsPending() const
 {
     return m_diskWorker && m_diskWorker->busy();
@@ -536,8 +543,12 @@ void SharedFileList::indexDirectoryLocked(KnownFile* file)
     const QString& dir = file->sharedDirectory();
     if (dir.isEmpty())
         return;
-    m_byDirectory[dir].insert(key);
-    m_directoryOf[key] = dir;
+    const auto it = m_byDirectory.try_emplace(dir).first;
+    it->second.insert(key);
+    // one string per folder, not per file (a part file's path is read on workers too)
+    if (!file->isPartFile() && file->path() == it->first)
+        file->setPath(it->first);
+    m_directoryOf[key] = it->first;
 }
 
 void SharedFileList::unindexDirectoryLocked(const MD4Key& key)
@@ -561,6 +572,31 @@ std::vector<QString> SharedFileList::sharedDirectories() const
     for (const auto& [dir, files] : m_byDirectory)
         dirs.push_back(dir);
     return dirs;
+}
+
+std::size_t SharedFileList::memoryBytes() const
+{
+    return m_memory.get([this] { return HeapEstimate::total(memoryParts()); });
+}
+
+HeapEstimate::Parts SharedFileList::memoryParts() const
+{
+    using namespace HeapEstimate;
+    std::size_t paths = table(m_singleSharedFiles) + table(m_singleExcludedFiles);
+    for (const auto* list : {&m_singleSharedFiles, &m_singleExcludedFiles})
+        for (const QString& path : *list)
+            paths += of(path);
+    Parts out{{"paths", std::size_t(m_singleSharedFiles.size() + m_singleExcludedFiles.size()), paths},
+              {"stats", std::size_t(m_singleStats.size()), table(m_singleStats)},
+              {"keywords", std::size_t(m_keywords.keywordCount()), m_keywords.memoryBytes()}};
+    QMutexLocker locker(&m_mutex);
+    // each file is in its folder's set and in m_directoryOf
+    std::size_t dirs = m_directoryOf.size() * (2 * (kHeapNode + sizeof(MD4Key)) + sizeof(QString));
+    for (const auto& [dir, files] : m_byDirectory)
+        dirs += kHeapNode + sizeof(dir) + sizeof(files) + of(dir);
+    out.push_back({"folders", m_byDirectory.size(), dirs});
+    out.push_back({"unshared", m_unsharedFiles.size(), m_unsharedFiles.size() * (kHeapNode + sizeof(MD4Key))});
+    return out;
 }
 
 std::vector<KnownFile*> SharedFileList::filesInDirectory(const QString& dir) const
@@ -839,7 +875,7 @@ bool SharedFileList::shouldBeShared(const ShareRules& rules, const QString& dirP
         return false;
 
     if (!filePath.isEmpty()) {
-        const QString fileKey = pathKey(filePath);
+        const PathId fileKey = PathId::of(pathKey(filePath));
         if (m_singleExcludedFiles.contains(fileKey))
             return false;
         if (m_singleSharedFiles.contains(fileKey))
@@ -860,7 +896,8 @@ bool SharedFileList::excludeFile(const QString& filePath)
 
     // First drop it from the explicitly-shared list, if that is why it was shared.
     const QString fileKey = pathKey(filePath);
-    const bool wasSingleShared = m_singleSharedFiles.remove(fileKey);
+    const PathId fileId = PathId::of(fileKey);
+    const bool wasSingleShared = m_singleSharedFiles.remove(fileId);
     if (wasSingleShared && m_watcher)
         m_watcher->setRoots(watchRoots());
 
@@ -873,7 +910,7 @@ bool SharedFileList::excludeFile(const QString& filePath)
         return false;
     }
 
-    m_singleExcludedFiles.insert(fileKey, filePath);
+    m_singleExcludedFiles.insert(fileId, filePath);
 
     // Still waiting for a hash: no worker time. On a worker it finishes and is
     // dropped by onHashingFinished's shouldBeShared check
@@ -970,7 +1007,7 @@ QStringList SharedFileList::addSingleSharedFiles(const QStringList& filePaths)
         }
 
         // Un-excluding is enough when the directory already covers it.
-        const QString fileKey = pathKey(filePath);
+        const PathId fileKey = PathId::of(pathKey(filePath));
         const bool wasExcluded = m_singleExcludedFiles.remove(fileKey);
 
         if (!wasExcluded && !shouldBeShared(dirPath, filePath, false))
@@ -1040,10 +1077,11 @@ void SharedFileList::loadSharedFilesConfig()
             line.remove(0, 1);
         if (line.isEmpty())
             continue;
+        line.squeeze();   // read with room to grow, and kept (the known file shares it)
         if (line.startsWith(QLatin1Char('-')))
-            m_singleExcludedFiles.insert(pathKey(line.mid(1)), line.mid(1));
+            m_singleExcludedFiles.insert(PathId::of(pathKey(line.mid(1))), line.mid(1));
         else
-            m_singleSharedFiles.insert(pathKey(line), line);
+            m_singleSharedFiles.insert(PathId::of(pathKey(line)), line);
     }
 
     logDebug([&]() -> QString { return QStringLiteral("sharedfiles.dat: %1 shared, %2 excluded")
@@ -1071,28 +1109,28 @@ void SharedFileList::saveSharedFilesConfig() const
 
 // sharedfiles_missing.dat: UTF-8, one "<epoch s>\t<path>" line per sharedfiles.dat
 // entry whose file was missing at the last cleanup. Present files have no line.
-void SharedFileList::purgeUnseenEntries(time_t cutoff, QHash<QString, time_t> recordSeen)
+void SharedFileList::purgeUnseenEntries(time_t cutoff, QHash<PathId, time_t> recordSeen)
 {
     const QString storePath = QDir(thePrefs.configDir()).filePath(QStringLiteral("sharedfiles_missing.dat"));
     // own lane: a stats request on "singles" would replace it
     diskWorker()->run(QStringLiteral("purge-singles"),
         [this, cutoff, storePath, recordSeen = std::move(recordSeen),
          shared = m_singleSharedFiles, excluded = m_singleExcludedFiles]() -> ShareDiskApply {
-            QHash<QString, time_t> missingSince;
+            QHash<PathId, time_t> missingSince;
             if (QFile in(storePath); in.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 while (!in.atEnd()) {
                     const QString line = QString::fromUtf8(in.readLine()).trimmed();
                     const qsizetype tab = line.indexOf(QLatin1Char('\t'));
                     if (tab > 0)
-                        missingSince.insert(pathKey(line.mid(tab + 1)), line.left(tab).toLongLong());
+                        missingSince.insert(PathId::of(pathKey(line.mid(tab + 1))), line.left(tab).toLongLong());
                 }
             }
 
             const time_t now = std::time(nullptr);
             QHash<QString, time_t> stillMissing;
-            QSet<QString> dropShared, dropExcluded;
-            const auto check = [&](const QHash<QString, QString>& entries, bool isShared,
-                                   QSet<QString>& drop) {
+            QSet<PathId> dropShared, dropExcluded;
+            const auto check = [&](const QHash<PathId, QString>& entries, bool isShared,
+                                   QSet<PathId>& drop) {
                 for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
                     if (QFileInfo::exists(it.value()))
                         continue;
@@ -1125,9 +1163,9 @@ void SharedFileList::purgeUnseenEntries(time_t cutoff, QHash<QString, time_t> re
 
             return [this, dropShared = std::move(dropShared), dropExcluded = std::move(dropExcluded)] {
                 qsizetype removed = 0;
-                for (const QString& key : dropShared)
+                for (const PathId key : dropShared)
                     removed += m_singleSharedFiles.remove(key);
-                for (const QString& key : dropExcluded)
+                for (const PathId key : dropExcluded)
                     removed += m_singleExcludedFiles.remove(key);
                 if (removed == 0)
                     return;
@@ -1605,7 +1643,7 @@ void SharedFileList::checkAndAddSingleFile(const QString& filePath)
 void SharedFileList::addStattedSingleFile(const QString& filePath, const DiskEntry& entry, bool localTime)
 {
     const QString key = pathKey(filePath);
-    if (m_singleExcludedFiles.contains(key))
+    if (m_singleExcludedFiles.contains(PathId::of(key)))
         return;   // unshared while the stat was out
 
     if (m_knownFiles) {
@@ -1613,7 +1651,7 @@ void SharedFileList::addStattedSingleFile(const QString& filePath, const DiskEnt
         if (existing) {
             adoptDiskDate(existing, entry.mtime);
             existing->setPath(entry.directory);
-            existing->setFilePath(entry.directory + u'/' + entry.filename);
+            existing->setFilePath(heldPath(key, entry.directory + u'/' + entry.filename));
             safeAddKFile(existing);
             if (!needsEd2kHash(existing))
                 return;   // else: shared on, hashed for eD2K below
@@ -1810,6 +1848,15 @@ HashingThread* SharedFileList::workerFor(const QString& volume)
     if (const auto it = m_workerOfVolume.constFind(volume); it != m_workerOfVolume.constEnd())
         return *it;
 
+    // volumes of one drive (partitions, shares of one NAS) have one worker
+    QString drive = UploadDiskIOThread::driveOf(volume);
+    if (drive.isEmpty())
+        drive = volume;
+    if (const auto it = m_workerOfDrive.constFind(drive); it != m_workerOfDrive.constEnd()) {
+        m_workerOfVolume.insert(volume, *it);
+        return *it;
+    }
+
     HashingThread* worker = nullptr;
     if (static_cast<int>(m_hashWorkers.size()) < kMaxHashWorkers) {
         worker = new HashingThread(this);
@@ -1831,6 +1878,7 @@ HashingThread* SharedFileList::workerFor(const QString& volume)
         worker = m_hashWorkers[qHash(volume) % m_hashWorkers.size()];
     }
     m_workerOfVolume.insert(volume, worker);
+    m_workerOfDrive.insert(drive, worker);
     return worker;
 }
 
@@ -1920,7 +1968,10 @@ void SharedFileList::onHashingFinished(KnownFile* file, uint64 generation)
         return;
     }
 
-    m_hashFailures.remove(pathKey(file->filePath()));
+    if (const QString key = pathKey(file->filePath()); !key.isEmpty()) {
+        m_hashFailures.remove(key);
+        file->setFilePath(heldPath(key, file->filePath()));
+    }
 
     // Blocked while it hashed (a torrent still writing it, #122): the hash is of
     // unfinished data, so it is no known file either. Hashed again once released.
@@ -2349,7 +2400,7 @@ void SharedFileList::addListed(const QList<ListedFile>& listing, QHash<QString, 
         // The user unshared this one individually. This — not the m_unsharedFiles
         // hash set — is what makes an unshare survive a reload and a restart.
         const QString key = pathKey(fi.absoluteFilePath());
-        if (m_singleExcludedFiles.contains(key) || out.contains(key))
+        if ((!m_singleExcludedFiles.isEmpty() && m_singleExcludedFiles.contains(PathId::of(key))) || out.contains(key))
             continue;
 
         out.insert(key, {fi.absolutePath(), filename, sharedDirectory,
@@ -2386,6 +2437,8 @@ void SharedFileList::rescan(const QStringList& onlyDirs, RescanFollowUps follow)
     if (follow.walkTrees && (full || treeKey(rules) != m_treeFoldersKey
                              || std::ranges::any_of(scope, [&](const QString& key) { return inShareTree(rules, key); })))
         requestTreeWalk(rules);
+    if (follow.walkTrees)
+        requestRecursiveWalk(full ? QStringList{} : onlyDirs);
     const time_t now = std::time(nullptr);
     QElapsedTimer took;   // core-thread time of the pass, in the log line
     took.start();
@@ -2408,16 +2461,18 @@ void SharedFileList::rescan(const QStringList& onlyDirs, RescanFollowUps follow)
     bool singlesInScope = false;
     for (auto single = m_singleSharedFiles.cbegin(); single != m_singleSharedFiles.cend(); ++single) {
         const QFileInfo fi(single.value());   // path strings only, no stat
-        const QString key = pathKey(fi.absoluteFilePath());
-        if (pathKey(fi.absolutePath()) == rules.configDir || (!full && !scope.contains(pathKey(fi.absolutePath()))))
+        const QString dir = fi.absolutePath();
+        const QString dirKey = pathKey(dir);
+        if (dirKey == rules.configDir || (!full && !scope.contains(dirKey)))
             continue;
+        const QString key = pathKey(fi.absoluteFilePath());
         singlesInScope = true;
         if (onDisk.contains(key))
             continue;
         if (const auto stat = m_singleStats.constFind(single.key()); stat == m_singleStats.constEnd())
             keep.insert(key);
-        else if (stat->has_value())
-            onDisk.insert(key, **stat);
+        else if (stat->shareable)
+            onDisk.insert(key, {dir, fi.fileName(), {}, stat->size, stat->mtime});
     }
     if (singlesInScope && follow.statSingles)
         requestSingleStats();
@@ -2546,7 +2601,7 @@ void SharedFileList::rescan(const QStringList& onlyDirs, RescanFollowUps follow)
             // allowed to pull that file's record over to itself.
             if (isFilePtrInList(existing))
                 continue;
-            if (joinKnownFile(existing, entry))
+            if (joinKnownFile(existing, key, entry))
                 ++joined;
             if (needsEd2kHash(existing))
                 considerUnknown(key, entry);   // stays shared on ed3k meanwhile
@@ -2615,18 +2670,34 @@ void SharedFileList::rescan(const QStringList& onlyDirs, RescanFollowUps follow)
         m_watcher->setRoots(watchRoots(roots));
 
     if (joined > 0 || relocated > 0 || !leaving.empty() || !toHash.empty())
+    {
+        // a few folders by name: a new folder tree can bring hundreds
+        constexpr qsizetype kNamed = 3;
+        QString in;
+        if (!full) {
+            in = QStringLiteral(" in ") + onlyDirs.first(std::min(kNamed, onlyDirs.size())).join(QStringLiteral(", "));
+            if (onlyDirs.size() > kNamed)
+                in += QStringLiteral(" and %1 more folder(s)").arg(onlyDirs.size() - kNamed);
+        }
         logInfo(QStringLiteral("Shared files%1: %2 joined, %3 left, %4 renamed, %5 to hash (%6 ms)")
-                    .arg(argStr(full ? QString() : QStringLiteral(" in ") + onlyDirs.join(QStringLiteral(", "))),
+                    .arg(argStr(in),
                          argStr(joined), argStr(leaving.size()), argStr(relocated), argStr(toHash.size()),
                          argStr(took.elapsed())));
+    }
     emit scanned(full);
 }
 
-bool SharedFileList::joinKnownFile(KnownFile* file, const DiskEntry& entry)
+QString SharedFileList::heldPath(const QString& key, const QString& path) const
+{
+    const auto it = m_singleSharedFiles.constFind(PathId::of(key));
+    return it != m_singleSharedFiles.cend() && *it == path ? *it : path;
+}
+
+bool SharedFileList::joinKnownFile(KnownFile* file, const QString& key, const DiskEntry& entry)
 {
     adoptDiskDate(file, entry.mtime);
     file->setPath(entry.directory);
-    file->setFilePath(entry.directory + u'/' + entry.filename);
+    file->setFilePath(heldPath(key, entry.directory + u'/' + entry.filename));
     if (!entry.sharedDirectory.isEmpty())
         file->setSharedDirectory(entry.sharedDirectory);
     // Through the front door: writing m_map here would skip the duplicate
@@ -2646,10 +2717,11 @@ void SharedFileList::joinKnownEarly(const DirListings& listings)
     for (const auto& [dir, listing] : listings)
         addListed(listing, onDisk);
     int joined = 0;
-    for (const DiskEntry& entry : std::as_const(onDisk)) {
+    for (auto it = onDisk.cbegin(); it != onDisk.cend(); ++it) {
+        const DiskEntry& entry = *it;
         KnownFile* existing = m_knownFiles->findKnownFile(entry.filename, entry.mtime, entry.size,
                                                           isLocalTimeVolume(entry.directory));
-        if (existing && !isFilePtrInList(existing) && joinKnownFile(existing, entry))
+        if (existing && !isFilePtrInList(existing) && joinKnownFile(existing, it.key(), entry))
             ++joined;
     }
     if (joined == 0)
@@ -3182,6 +3254,7 @@ void SharedFileList::replaceSharedRecord(KnownFile* old, KnownFile* fresh)
     // The user's settings follow the file, whatever its content is now
     fresh->setUpPriorityFromTag(old->upPriorityTagValue());
     fresh->setPowerShareOverride(old->powerShareOverride());
+    fresh->setCategory(old->category());
     if (fresh->isAutoUpPriority())
         fresh->updateAutoUpPriority();
     if (!md4equ(fresh->fileHash(), old->fileHash())) {
@@ -3665,6 +3738,56 @@ void SharedFileList::onTreeWalked(const QString& key, const QStringList& folders
         rescan(changed, {.walkTrees = false});
 }
 
+void SharedFileList::requestRecursiveWalk(const QStringList& scope)
+{
+    const SharedDirSet set = thePrefs.sharedDirSet();
+    if (set.recursive.isEmpty())
+        return;
+    const QString lane = QStringLiteral("recursive");
+    if (!diskWorker()->waiting(lane))
+        m_recursiveScope = scope;
+    else if (scope.isEmpty() || m_recursiveScope.isEmpty())
+        m_recursiveScope.clear();
+    else
+        for (const QString& dir : scope)
+            if (!m_recursiveScope.contains(dir))
+                m_recursiveScope.append(dir);
+
+    SharedDirWalkRules rules;
+    rules.skipped = thePrefs.skippedShareExtensions();
+    rules.configDir = thePrefs.configDir();
+    // the app's own folders; incoming shares its subfolders itself
+    QStringList own = thePrefs.tempDirs() + thePrefs.allIncomingDirs();
+    own << rules.configDir << thePrefs.usenetTempDir() << thePrefs.usenetWatchDir() << thePrefs.btWatchDir();
+    for (const QString& dir : std::as_const(own))
+        if (!dir.isEmpty())
+            rules.refused.insert(SharedDirState::dirKey(QDir(dir).absolutePath()));
+
+    diskWorker()->run(lane, [this, set, rules, dirs = m_recursiveScope]() -> ShareDiskApply {
+        return [this, set, walk = walkRecursiveDirs(set, rules, dirs)] { onRecursiveWalked(set, walk); };
+    });
+}
+
+void SharedFileList::onRecursiveWalked(const SharedDirSet& walked, const SharedDirWalk& walk)
+{
+    if (walk.capped && !std::exchange(m_recursiveCapLogged, true))
+        logWarning(QStringLiteral("Shared folders: %1 folders are shared, new subfolders are no longer added")
+                       .arg(kFolderTreeCap));
+    if (walk.isEmpty())
+        return;
+    const SharedDirSet now = thePrefs.sharedDirSet();
+    if (now != walked) {
+        requestRecursiveWalk({});   // edited meanwhile: the result may be what was just unshared
+        return;
+    }
+    thePrefs.setSharedDirSet(applySharedDirWalk(now, walk));
+    thePrefs.save();
+    logInfo(QStringLiteral("Shared folders: %1 new subfolder(s) shared, %2 no longer there")
+                .arg(walk.found.size()).arg(walk.gone.size()));
+    // both in one pass: a renamed folder's files move instead of leaving and coming back
+    rescan(walk.found + walk.gone, {.walkTrees = false});
+}
+
 void SharedFileList::probeMoves(const QStringList& scopeDirs, std::vector<MoveCandidate> gone, QStringList others)
 {
     diskWorker()->run({}, [this, scopeDirs, gone = std::move(gone), others = std::move(others)]() -> ShareDiskApply {
@@ -3786,7 +3909,8 @@ SharedFileList::DirListings SharedFileList::listByVolume(const QStringList& dirs
 void SharedFileList::requestSingleStats()
 {
     diskWorker()->run(QStringLiteral("singles"), [this, files = m_singleSharedFiles, configDir = thePrefs.configDir()]() -> ShareDiskApply {
-        QHash<QString, std::optional<DiskEntry>> stats;
+        QHash<PathId, SingleStat> stats;
+        stats.reserve(files.size());
         // shared before the config folder was closed, or a link into it: a known file joins unasked
         QHash<QString, bool> secretDirs;
         const auto isSecret = [&](const QString& dir) {
@@ -3795,24 +3919,17 @@ void SharedFileList::requestSingleStats()
         };
         for (auto file = files.cbegin(); file != files.cend(); ++file) {
             const QFileInfo fi(file.value());
-            std::optional<DiskEntry> entry;
+            SingleStat stat;
             if (!fi.isShortcut() && isShareableFile(fi) && !isSecret(fi.canonicalPath()))
-                entry = DiskEntry{fi.absolutePath(), fi.fileName(), {}, static_cast<uint64>(fi.size()),
-                                  static_cast<time_t>(fi.lastModified().toSecsSinceEpoch())};
-            stats.insert(file.key(), std::move(entry));
+                stat = {static_cast<uint64>(fi.size()), static_cast<time_t>(fi.lastModified().toSecsSinceEpoch()), true};
+            stats.insert(file.key(), stat);
         }
         return [this, stats = std::move(stats)] {
-            const auto same = [](const std::optional<DiskEntry>& a, const std::optional<DiskEntry>& b) {
-                if (a.has_value() != b.has_value())
-                    return false;
-                return !a || (a->directory == b->directory && a->filename == b->filename
-                              && a->size == b->size && a->mtime == b->mtime);
-            };
             QStringList changed;
             QSet<QString> seen;
             for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
                 const auto old = m_singleStats.constFind(it.key());
-                if (old != m_singleStats.constEnd() && same(*old, *it))
+                if (old != m_singleStats.constEnd() && *old == *it)
                     continue;
                 m_singleStats.insert(it.key(), *it);
                 const auto path = m_singleSharedFiles.constFind(it.key());

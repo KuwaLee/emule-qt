@@ -34,6 +34,9 @@
     <ClCompile Include="dialogs\UploadsPage.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="dialogs\AutomationPage.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="dialogs\Ed3kHosterUploadDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -47,6 +50,12 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\ArchivePreviewPage.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\MediaInfoDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\MediaInfoPage.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\ArchivePreviewLoader.cpp">
@@ -68,6 +77,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="controls\AccordionSidebar.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="controls\ActionSidebar.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="controls\ContentScrollArea.cpp">
@@ -95,6 +107,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="dialogs\PhonePairDialog.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="dialogs\QrLinkDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="utils\qrcodegen\qrcodegen.cpp">
@@ -367,6 +382,9 @@
     <ClCompile Include="controls\TorrentFilterProxy.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="controls\TorrentFilesView.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="controls\TorrentListsPane.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -446,6 +464,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="controls\KadSearchesModel.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="controls\ChatFindBar.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="controls\LogTextView.cpp">
@@ -574,6 +595,9 @@
     <ClCompile Include="controls\SearchResultsProxy.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="controls\SmileyPicker.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="controls\FilterEdit.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -690,6 +714,9 @@
     <QtMoc Include="dialogs\UploadsPage.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="dialogs\AutomationPage.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="dialogs\Ed3kHosterUploadDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -709,6 +736,12 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\ArchivePreviewPage.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\MediaInfoDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\MediaInfoPage.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\ArchivePreviewLoader.h">
@@ -783,6 +816,9 @@
     <ClInclude Include="utils\AppActivation.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="dialogs\MediaTrackText.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="dialogs\FindInListDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -828,13 +864,16 @@
     <ClInclude Include="utils\CompleteSourcesText.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="utils\HexId.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="utils\StringPool.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="utils\PowerShareSources.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="utils\DateTimeFormat.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="utils\SharedDirState.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="dialogs\CollectionCategory.h">
@@ -1026,6 +1065,9 @@
     <QtMoc Include="controls\AccordionSidebar.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="controls\ActionSidebar.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="controls\ContentScrollArea.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -1051,6 +1093,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="dialogs\PhonePairDialog.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="dialogs\QrLinkDialog.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="controls\CategoryFilterProxy.h">
@@ -1221,6 +1266,9 @@
     <QtMoc Include="controls\KadSearchesModel.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="controls\ChatFindBar.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="controls\LogTextView.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -1341,6 +1389,9 @@
     <QtMoc Include="controls\TorrentFilterProxy.h">
       <Filter>Header Files</Filter>
     </QtMoc>
+    <QtMoc Include="controls\TorrentFilesView.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
     <QtMoc Include="controls\TorrentListsPane.h">
       <Filter>Header Files</Filter>
     </QtMoc>
@@ -1381,6 +1432,9 @@
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="controls\SearchResultsProxy.h">
+      <Filter>Header Files</Filter>
+    </QtMoc>
+    <QtMoc Include="controls\SmileyPicker.h">
       <Filter>Header Files</Filter>
     </QtMoc>
     <QtMoc Include="controls\FilterEdit.h">

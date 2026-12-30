@@ -250,7 +250,7 @@ does not rate-limit peers on the local network. Trackers: 811 add (last tier, no
 ## Categories
 
 The Transfers/Usenet category list (`categories:` in `preferences.yml`), shared, qBittorrent-style:
-tabs right of the toolbar (`CategoryTabBar`), the tab's view filter and the state filter on top
+tabs right of the state filter (`CategoryTabBar`), the tab's view filter and the state filter on top
 (`TorrentFilterProxy`), Category column, "Assign To Category" menu, drag rows onto a tab, a category
 box in the Add dialogs. Tab menu: view filter, Pause, Resume, Remove… (no Stop / Resume next: eD2K's).
 
@@ -263,6 +263,8 @@ box in the Add dialogs. Tab menu: view filter, Pause, Resume, Remove… (no Stop
 - `SetCategories` renumbers torrents with the other stores (`BtBridge::remapCategories`); engine off:
   the file is rewritten (`BtSession::remapCategoriesOnDisk`)
 - REST rows carry `category` (index)
+- category names match exactly in the Sonarr/Radarr bridge, as in qBittorrent (`tv-sonarr` is not
+  `TV-Sonarr`); an add whose category cannot be created (list full, 64) gets 409, not category none
 - Sonarr/Radarr bridge (`WebServerArr.cpp`, qBittorrent API v2): torrents listed next to the eD2K
   files, hash = v1 (v2 cut to 40 hex, qBittorrent's way); `add` takes real magnets and `.torrent`
   uploads with `category`/`savepath`; `delete`, `pause`/`resume`, `setCategory`, `recheck`,

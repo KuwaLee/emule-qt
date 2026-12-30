@@ -6,6 +6,7 @@
 #include "controls/ConfidenceStyle.h"
 #include "controls/KnownTypeStyle.h"
 
+#include "utils/ClientIcons.h"
 #include "utils/SearchMethods.h"
 #include "utils/StringUtils.h"
 
@@ -61,13 +62,23 @@ QString IndexerResultsModel::idAt(int row) const
 
 void IndexerResultsModel::updateKnownTypes(const QHash<QString, int>& typesByTitle)
 {
-    for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
-        auto& r = m_rows[static_cast<size_t>(i)];
-        const auto it = typesByTitle.constFind(r.title);
-        if (it != typesByTitle.constEnd() && r.knownType != it.value()) {
-            r.knownType = it.value();
-            emit dataChanged(index(i, 0), index(i, ColCount - 1));
-        }
+    for (int i = 0; i < resultCount(); ++i) {
+        const auto& r = m_rows[static_cast<size_t>(i)];
+        if (!r.torrentId.isEmpty())
+            continue;
+        if (const auto it = typesByTitle.constFind(r.title); it != typesByTitle.constEnd())
+            setKnownType(i, it.value());
+    }
+}
+
+void IndexerResultsModel::updateTorrentKnownTypes(const QHash<QString, int>& typesById)
+{
+    for (int i = 0; i < resultCount(); ++i) {
+        const auto& r = m_rows[static_cast<size_t>(i)];
+        if (r.torrentId.isEmpty())
+            continue;
+        if (const auto it = typesById.constFind(r.torrentId); it != typesById.constEnd())
+            setKnownType(i, it.value());
     }
 }
 
@@ -88,6 +99,13 @@ QVariant IndexerResultsModel::data(const QModelIndex& index, int role) const
     if (!row)
         return {};
 
+    if (role == FilterRole)
+        return data(index, index.column() == ColNetworks ? Qt::UserRole : Qt::DisplayRole);
+    if (index.column() == ColNetworks
+        && (role == Qt::DecorationRole || role == Qt::DisplayRole || role == Qt::ToolTipRole || role == Qt::UserRole))
+        return transferNetsCell({row->isUsenet ? TransferNet::Usenet : TransferNet::Torrent}, role,
+                                searchMethodText(row->isUsenet ? SearchType::UsenetIndexer : SearchType::TorrentIndexer));
+
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
         case ColTitle:    return row->title;
@@ -100,8 +118,6 @@ QVariant IndexerResultsModel::data(const QModelIndex& index, int role) const
         case ColPeers:    return row->peers >= 0 ? QString::number(row->peers) : QString{};
         case ColKnown:    return knownTypeString(row->knownType);
         case ColConfidence: return confidenceText(row->confidence, row->fakeScore);
-        case ColNetworks:
-            return searchMethodText(row->isUsenet ? SearchType::UsenetIndexer : SearchType::TorrentIndexer);
         default:          return {};
         }
     }

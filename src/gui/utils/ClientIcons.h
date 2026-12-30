@@ -9,6 +9,8 @@
 #include <QIcon>
 #include <QList>
 #include <QString>
+#include <QStringList>
+#include <QVariant>
 
 #include <optional>
 
@@ -27,6 +29,8 @@ enum class Ed3kJoin { None, Torrent, Usenet, Hoster };
 /// @p anonymous: the transfer runs on our anonymous key (hops.md §1), drawn as a grey
 /// shadow. Says nothing about the peer's key. @p join: that network's icon as a badge.
 [[nodiscard]] QIcon ed3kClientIcon(bool anonymous = false, Ed3kJoin join = Ed3kJoin::None);
+/// The eD2K network's blue globe (the Kad window's icon); eD2K's Kad has the same.
+[[nodiscard]] QIcon ed2kNetworkIcon();
 /// The ed3k network's red globe; @p anonymous: greyed. Not cached.
 [[nodiscard]] QIcon ed3kNetworkIcon(bool anonymous = false);
 
@@ -78,8 +82,9 @@ struct Ed3kJobSource {
 
 /// A buddy link: the Kad buddy of eD2K, a relay of ed3k (§9.4).
 /// Served: a LowID client / leaf we relay for. Ours: it keeps us reachable.
-enum class BuddyRole : quint8 { None, Served, Ours };
-/// IPC "buddy": "served", "ours"; else None.
+/// ServedV4 / V6 / Both: ed3k, the family of the relay link.
+enum class BuddyRole : quint8 { None, Served, Ours, ServedV4, ServedV6, ServedBoth };
+/// IPC "buddy": "served", "served4", "served6", "served46", "ours"; else None.
 [[nodiscard]] BuddyRole buddyRoleOf(const QString& token);
 /// @p base with the role's icon right of it; None: @p base.
 [[nodiscard]] QIcon withBuddyIcon(const QIcon& base, BuddyRole role);
@@ -119,6 +124,7 @@ struct TransferCandidate {
     bool proven = false;
     QString name;
     qint64 bytes = 0;
+    bool active = false;   ///< sending now
 
     /// Unknown networks left out.
     [[nodiscard]] static QList<TransferCandidate> listOf(const QCborArray& list);
@@ -130,18 +136,26 @@ struct TransferCandidate {
 
 /// One network a transfer runs on (Networks column of Transfers and Torrents, #261).
 /// Public/I2p: the transports a torrent may use; Ed3kAnon: ed3k under our anonymous key.
-/// Cand*: a candidate file of that network feeds it (#320).
+/// Cand*: a candidate file of that network feeds it (#320), proven; Cand*Test: under test.
 enum class TransferNet : quint8 { Ed2k, Ed3k, Ed3kAnon, Torrent, Usenet, Hoster, Public, I2p, CandEd2k, CandEd3k, CandTorrent,
-                                 Kad, Web };   // the last two: search results only
+                                 CandEd2kTest, CandEd3kTest, CandTorrentTest, Kad, Web };   // the last two: search results only
 /// The Networks column entry of a candidate.
-[[nodiscard]] TransferNet transferNetOf(CandidateNet net);
-/// @p nets with one entry per candidate network of @p list not in there yet.
+[[nodiscard]] TransferNet transferNetOf(CandidateNet net, bool proven);
+/// @p nets with one entry per candidate network of @p list, proven if one of them is. An ed3k
+/// candidate is the joint root itself: takes the place of the plain ed3k entry.
 void appendCandidateNets(QList<TransferNet>& nets, const QList<TransferCandidate>& list);
 /// The network of a torrent/usenet/hoster job; None: nullopt.
 [[nodiscard]] std::optional<TransferNet> transferNetOf(Ed3kJoin network);
+/// Network tags ("ed2k", "torrent", ...) of a core row's list.
+[[nodiscard]] QStringList networkTags(const QCborArray& list);
+/// @p nets with the networks of @p tags not in there yet: eD2K, BitTorrent, Usenet, hoster.
+void appendNetworks(QList<TransferNet>& nets, const QStringList& tags);
 /// @p nets side by side, 16 px each (cached). Empty: a null icon.
 [[nodiscard]] QIcon transferNetsIcon(const QList<TransferNet>& nets);
 /// "eD2K, ed3k": tooltip and sort text of the same.
 [[nodiscard]] QString transferNetsText(const QList<TransferNet>& nets);
+/// A Networks column cell: icons, or names with Display > "Show network names instead of icons";
+/// the names as tooltip and sort text either way. @p names: another wording than transferNetsText.
+[[nodiscard]] QVariant transferNetsCell(const QList<TransferNet>& nets, int role, const QString& names = {});
 
 } // namespace eMule

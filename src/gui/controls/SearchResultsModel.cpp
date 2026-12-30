@@ -23,6 +23,7 @@
 #include "utils/StringUtils.h"
 #include "utils/ArgStr.h"
 #include "utils/CandidateName.h"
+#include "utils/SearchMerge.h"
 
 #include <QColor>
 #include <QDateTime>
@@ -297,7 +298,7 @@ QCborMap SearchResultRow::fileRef() const
 SearchResultsModel::SearchResultsModel(QObject* parent)
     : QAbstractItemModel(parent)
 {
-    // a linked row (PAR2, merged) is also shown as a child: its child row changes along
+    // a linked row (PAR2, torrent file, merged) is also shown as a child: its child row changes along
     connect(this, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex& topLeft, const QModelIndex& bottomRight, const QList<int>& roles) {
                 // and the row it is merged into: its counts include it
@@ -460,6 +461,8 @@ QVariant SearchResultsModel::data(const QModelIndex& index, int role) const
 
     if (role == FilterRole)
         return index.column() == ColNetworks ? networksText(r) : data(index, Qt::DisplayRole);
+    if (index.column() == ColNetworks && (role == Qt::DecorationRole || role == Qt::DisplayRole || role == Qt::ToolTipRole))
+        return transferNetsCell(networksOf(r), role, networksText(r));
     if (role == ChildRole)
         return ref.child != nullptr;
     if (role == SpamRole)
@@ -499,16 +502,12 @@ QVariant SearchResultsModel::data(const QModelIndex& index, int role) const
         case ColFolder:       return r.directory;
         case ColAichHash:     return r.aichHash;
         case ColLocalFolder:  return r.localFolder;
-        default: break;   // ColNetworks: icons
+        default: break;
         }
     }
 
     if (role == Qt::ToolTipRole && index.column() == ColLocalFolder && !r.localFolder.isEmpty())
         return r.localFolder;
-    if (role == Qt::ToolTipRole && index.column() == ColNetworks)
-        return networksText(r);
-    if (role == Qt::DecorationRole && index.column() == ColNetworks)
-        return transferNetsIcon(networksOf(r));
     if (role == Qt::ToolTipRole && (index.column() == ColAvailability || index.column() == ColComplete))
         return countsTooltip(r);
     if (role == Qt::ToolTipRole && index.column() == ColKnown) {
@@ -994,10 +993,15 @@ bool SearchResultsModel::isMergedTwin(int row) const
     return row >= 0 && row < static_cast<int>(m_rows.size()) && m_merged.contains(m_rows[static_cast<size_t>(row)].uid);
 }
 
-bool SearchResultsModel::isGroupedPar(int row) const
+bool SearchResultsModel::isGroupedRow(int row) const
 {
     return row >= 0 && row < static_cast<int>(m_rows.size()) && !isMergedTwin(row)
         && m_linkOwner.contains(m_rows[static_cast<size_t>(row)].uid);
+}
+
+bool SearchResultsModel::isGroupedTorrentFile(int row) const
+{
+    return isGroupedRow(row) && m_rows[static_cast<size_t>(row)].isTorrent();
 }
 
 int SearchResultsModel::linkedChildSourceRow(const QModelIndex& index) const
@@ -1031,64 +1035,34 @@ void SearchResultsModel::updateTwins()
     // it. Twins: torrent rows; eD2K rows too for an ed3k row of the same MD4 (one file, the two
     // downloads join) or an unknown one (an ed3k download takes eD2K candidates). Usenet, hoster
     // and web rows: no candidates
+    // was: the matching itself here; now mergeSearchRows (utils/SearchMerge.h, the phone app too)
     if (m_mergeNetworks && thePrefs.ed3kEnabled() && thePrefs.ed3kCandidates()) {
-        const auto big = [](const SearchResultRow& r) { return !r.inDirectory && r.fileSize >= static_cast<int64_t>(kCandidateMinSize); };
-        const auto alike = [](const SearchResultRow& e, const SearchResultRow& t) {
-            return candidateNameMatches(e.fileName, t.fileName)
-                || std::ranges::any_of(e.children, [&t](const SearchChildRow& c) { return candidateNameMatches(c.fileName, t.fileName); });
-        };
-        // targets by size: ed3k rows first (a torrent like both goes into the ed3k row)
-        QMultiHash<int64_t, size_t> ed3kBySize, ed2kBySize;
-        for (size_t i = 0; i < m_rows.size(); ++i) {
-            const SearchResultRow& e = m_rows[i];
-            if (!big(e))
-                continue;
-            if (e.isEd3k() && !e.ed3kRoot.isEmpty())
-                ed3kBySize.insert(e.fileSize, i);
-            else if (!e.isMeta())
-                ed2kBySize.insert(e.fileSize, i);
-        }
-        const auto mergeInto = [&](const QMultiHash<int64_t, size_t>& targets, const SearchResultRow& t,
-                                   const std::function<bool(const SearchResultRow&)>& takes) {
-            for (auto it = targets.constFind(t.fileSize); it != targets.cend() && it.key() == t.fileSize; ++it) {
-                const SearchResultRow& e = m_rows[it.value()];
-                if (takes(e) && !merged.contains(e.uid) && alike(e, t)) {
-                    twins[e.uid].append(t.uid);
-                    merged.insert(t.uid);
-                    return true;
-                }
+        using Kind = SearchMergeRow::Kind;
+        std::vector<SearchMergeRow> in;
+        in.reserve(m_rows.size());
+        for (const SearchResultRow& r : m_rows) {
+            SearchMergeRow m;
+            m.size = r.fileSize;
+            m.name = r.fileName;
+            for (const SearchChildRow& c : r.children)
+                m.otherNames.append(c.fileName);
+            if (r.isEd3k() && !r.ed3kRoot.isEmpty()) {
+                m.kind = Kind::Ed3k;
+                m.md4 = r.isEd3kFolder() ? QString() : r.ed3kEd2k;
+                m.target = !r.inDirectory;
+            } else if (!r.isMeta() && !r.inDirectory) {
+                m.kind = Kind::Ed2k;
+                m.md4 = r.hash;
+            } else if (r.isTorrent() && !r.isIndexerOnly()) {
+                m.kind = Kind::Torrent;
             }
-            return false;
-        };
-        // eD2K rows into ed3k rows of their MD4, whatever the name; else into one whose MD4 is
-        // unknown (another known one is another file)
-        if (!thePrefs.disableEd2k()) {
-            QHash<QString, size_t> ed3kByMd4;
-            for (size_t i = 0; i < m_rows.size(); ++i)
-                if (const SearchResultRow& e = m_rows[i]; e.isEd3k() && !e.isEd3kFolder() && !e.ed3kRoot.isEmpty() && !e.ed3kEd2k.isEmpty())
-                    ed3kByMd4.insert(e.ed3kEd2k.toUpper(), i);
-            if (!ed3kByMd4.isEmpty())
-                for (const SearchResultRow& t : m_rows) {
-                    if (t.isMeta() || t.inDirectory)
-                        continue;
-                    const auto it = ed3kByMd4.constFind(t.hash.toUpper());
-                    if (it == ed3kByMd4.cend() || m_rows[it.value()].fileSize != t.fileSize)
-                        continue;
-                    twins[m_rows[it.value()].uid].append(t.uid);
-                    merged.insert(t.uid);
-                }
-            if (!ed3kBySize.isEmpty())
-                for (auto it = ed2kBySize.cbegin(); it != ed2kBySize.cend(); ++it)
-                    if (const SearchResultRow& t = m_rows[it.value()]; !merged.contains(t.uid))
-                        (void)mergeInto(ed3kBySize, t, [](const SearchResultRow& e) { return e.ed3kEd2k.isEmpty(); });
+            in.push_back(std::move(m));
         }
-        if (thePrefs.btEnabled() && !(ed3kBySize.isEmpty() && ed2kBySize.isEmpty()))
-            for (const SearchResultRow& t : m_rows) {
-                if (!t.isTorrent() || t.fileSize <= 0 || t.isIndexerOnly())
-                    continue;
-                const auto any = [](const SearchResultRow&) { return true; };
-                if (!mergeInto(ed3kBySize, t, any))
-                    (void)mergeInto(ed2kBySize, t, any);
+        const std::vector<int> into = mergeSearchRows(in, !thePrefs.disableEd2k(), thePrefs.btEnabled());
+        for (size_t i = 0; i < into.size(); ++i)
+            if (into[i] >= 0) {
+                twins[m_rows[static_cast<size_t>(into[i])].uid].append(m_rows[i].uid);
+                merged.insert(m_rows[i].uid);
             }
     }
     if (twins == m_twins && merged == m_merged)
@@ -1340,10 +1314,33 @@ SearchResultsModel::LinkGroups SearchResultsModel::parGroups() const
     return groups;
 }
 
+SearchResultsModel::LinkGroups SearchResultsModel::torrentGroups() const
+{
+    LinkGroups groups;
+    if (!thePrefs.showExtControls())
+        return groups;
+    // a torrent merged into another row is no parent: one level only
+    QHash<QString, quintptr> torrents;   // release key → the torrent's own row
+    for (const SearchResultRow& r : m_rows)
+        if (r.isTorrent() && !r.isMetaFileRow() && !m_merged.contains(r.uid))
+            if (const QString key = r.metaReleaseKey(); !key.isEmpty())
+                torrents.insert(key, r.uid);
+    if (torrents.isEmpty())
+        return groups;
+    for (const SearchResultRow& r : m_rows) {
+        if (!r.isTorrent() || !r.isMetaFileRow() || m_merged.contains(r.uid))
+            continue;
+        if (const auto it = torrents.constFind(r.metaReleaseKey()); it != torrents.cend())
+            groups[it.value()].append(r.uid);
+    }
+    return groups;
+}
+
 void SearchResultsModel::updateLinks()
 {
-    // PAR2 owners are Usenet rows, twins' are eD2K or ed3k: never one row for both
+    // PAR2 owners are Usenet rows, files' are torrents, twins' are eD2K or ed3k: never one row for two
     LinkGroups groups = parGroups();
+    groups.insert(torrentGroups());
     groups.insert(m_twins);
 
     // owners gone with their rows: their child rows went with them

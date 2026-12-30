@@ -39,6 +39,7 @@ namespace eMule {
 class ChatNetwork;
 class FriendListModel;
 class IpcClient;
+class ChatFindBar;
 class LogTextView;
 class PanelPoller;
 
@@ -157,6 +158,8 @@ private:
     /// @p activate false opens it in the background, as an incoming message does.
     void openChatTab(const QString& friendHash, const QString& friendName, bool activate = true);
     void closeChatTab(int tabIndex);
+    /// The chat @p from goes on as @p to: a friend added by IP has learned its hash.
+    void moveChat(const QString& from, const QString& to);
     void updateTabBarVisibility();
     /// Send greyed without a chat, a core or text.
     [[nodiscard]] bool canSend() const;
@@ -188,6 +191,7 @@ private:
     QListView*    m_friendListView = nullptr;
     QLabel*       m_friendsLabel = nullptr;
     LogTextView*  m_chatBrowser = nullptr;
+    ChatFindBar*  m_findBar = nullptr;       ///< Ctrl+F in the chat
     QLineEdit*    m_messageInput = nullptr;
     QToolButton*  m_smileyBtn = nullptr;
     QPushButton*  m_sendBtn = nullptr;

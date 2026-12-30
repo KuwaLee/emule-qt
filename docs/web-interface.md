@@ -138,6 +138,9 @@ covered here; it stays English and returns JSON.
     for that session, so a playing preview keeps its link.
   - The header polls `GET /ui/status` (session only) every 5 s: speeds, limits,
     server, `chatIn`, and `done`/`failed` `[key, name]` lists of every network.
+- **Player page** (section `PLAYER`, `sendPlayerPage`). Preview links of video and audio carry
+  `player=<name>`; a browser opening one gets this page, everything else the stream. A template
+  without the section serves the stream as before.
 - **Actions without reload.** `<form class="ajax">` and `ajaxPost()` POST to `/`
   with `ret=<page>`; the redirect target is swapped in like a poll. `ret` must
   match `^[a-z0-9]+(&[a-z]+=[0-9A-Za-z]{0,64})?$`, otherwise the old redirect.
@@ -235,6 +238,18 @@ as they were.
 
 Admin logins can therefore change everything `preferences.patch` takes, shared folders, and category
 folders. The REST key could do that before; the web login could not.
+
+## Sign-in from qDonkey
+
+The phone app's Web UI button asks over IPC (`GetWebAccess`, already behind the IPC token) and gets the port,
+the core's addresses and a ticket: id + secret, kept in memory, valid 2 min, at most 8.
+
+- `GET /ui/hello?id=&n=`: HMAC-SHA256(secret, "emuleqt-web" + nonce) in hex, 404 for an unknown id. The app
+  learns that the port is reachable and that it is its core before it sends the secret.
+- `GET /?ticket=<id>.<secret>`: an admin session, once; a wrong secret ends the ticket too. The answer is a page
+  that goes on to `?w=transfer`, not a redirect: coming from another app, a browser would not send
+  the `SameSite=Strict` cookie along.
+- Listen address 127.0.0.1: no addresses are given, the app then says what to change.
 
 ## Behind a reverse proxy
 

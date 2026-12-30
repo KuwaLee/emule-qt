@@ -56,6 +56,7 @@ SOURCES += \
     Ed3kBlobFiles.cpp \
     Ed3kLiveFiles.cpp \
     Ed3kRoomDirectory.cpp \
+    Ed3kRoomList.cpp \
     Ed3kRoomFiles.cpp \
     Ed3kPaid.cpp \
     Ed3kPaidSeller.cpp \
@@ -98,6 +99,7 @@ HEADERS += \
     Ed3kDownloads.h \
     Ed3kSearch.h \
     Ed3kChain.h \
+    Ed3kCold.h \
     Ed3kDecline.h \
     Ed3kDeclineUrls.h \
     Ed3kFilters.h \
@@ -120,6 +122,7 @@ HEADERS += \
     Ed3kBlobFiles.h \
     Ed3kLiveFiles.h \
     Ed3kRoomDirectory.h \
+    Ed3kRoomList.h \
     Ed3kRoomFiles.h \
     Ed3kPaid.h \
     Ed3kPaidSeller.h \

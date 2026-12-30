@@ -12,6 +12,7 @@
 #include <QCborArray>
 #include <QCborMap>
 #include <QString>
+#include <QStringList>
 
 #include <cstdint>
 #include <optional>
@@ -57,7 +58,7 @@ void appendRows(QCborArray& uploading, QCborArray& waiting, bool withWaiting = t
 void appendDownloading(QCborArray& out);
 
 /// GetKnownClients: every ed3k node of the upload queue, the download sources of every join and
-/// the relay partners (§9.4), one client map per (key, node). `buddy` "served" (we relay for it)
+/// the relay partners (§9.4), one client map per (key, node). `buddy` "served[4][6]" (we relay for it, over IPv4 / IPv6)
 /// / "ours" (it relays for us); every other ed3k row has it too.
 void appendKnown(QCborArray& clients);
 
@@ -100,6 +101,9 @@ void appendNetworkUploading(QCborArray& uploading);
 /// Whether job @p owner of the torrent/usenet/hoster join @p tag is joined with ed3k
 /// (Ed3kJoinBase::joinedAt); false while the join is not started or ed3k is off.
 [[nodiscard]] bool jobJoined(const QString& tag, const QString& owner);
+/// Tags of the other networks ("ed2k", "torrent", "usenet", "hoster") that have a file of job
+/// @p owner too (Ed3kJoinBase::otherNetworksAt, read at most every 5 s): Networks columns.
+[[nodiscard]] QStringList otherNetworks(const QString& tag, const QString& owner);
 
 } // namespace Ed3kUploadsBridge
 } // namespace eMule

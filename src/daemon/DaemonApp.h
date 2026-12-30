@@ -9,6 +9,7 @@
 #include "BtShareGuard.h"
 #include "BtUploadFilter.h"
 #include "LandedFiles.h"
+#include "MemoryLog.h"
 #include "LogRelay.h"
 #include "SharedFileOrigins.h"
 #include "net/BindAddress.h"
@@ -32,6 +33,7 @@ class KnownFile;
 
 class BandwidthCoordinator;
 class ScheduleNetworkBridge;
+class CompletionRunner;
 class UsenetRetryGrabber;
 class CoreSession;
 class IpcListenWatch;
@@ -99,6 +101,13 @@ public:
 
     /// Access the web server (may be nullptr if not running).
     [[nodiscard]] WebServer* webServer() const { return m_webServer.get(); }
+    /// "Log memory usage" was switched.
+    void applyMemoryLog() { m_memoryLog.applyPreferences(); }
+    /// The lists of landed files (estimate).
+    [[nodiscard]] std::size_t landedListBytes() const
+    {
+        return m_usenetLanded.memoryBytes() + m_hosterLanded.memoryBytes() + m_hosterHeld.memoryBytes();
+    }
     /// IPC listener (may be nullptr before start)
     [[nodiscard]] IpcServer* ipcServer() const { return m_ipcServer.get(); }
 
@@ -185,7 +194,13 @@ private:
     /// What the torrents and landed lists say of @p path.
     [[nodiscard]] SharedFileOrigins::Origins originsOfPath(const QString& path) const;
     /// Remembers the origins of a shared file by its hash.
-    void noteSharedOrigin(const KnownFile* file);
+    void noteSharedOrigin(KnownFile* file);
+    /// The category of the torrent or landed download behind @p path, 0 = none. A landed
+    /// one is handed out once.
+    [[nodiscard]] int takeCategoryOfPath(const QString& path) const;
+    /// A download put @p paths into place: the shared files there, now or once hashed, get
+    /// its category unless they had one.
+    void noteLandedCategory(const QStringList& paths, int category);
     /// The same for the shared files under @p pathKeys; refreshes their rows.
     void noteSharedOriginsOf(const QSet<QString>& pathKeys);
     /// Landed files kept out of eD2K (hoster/Usenet share switch off) to Ed3kShared for their
@@ -279,6 +294,7 @@ private:
     /// origins of shared files by hash, for the Shared Files network filter
     SharedFileOrigins m_sharedOrigins;
     QTimer m_sharedOriginsSave;
+    MemoryLog m_memoryLog;
 #ifdef EMULE_HAVE_BITTORRENT
     std::unique_ptr<bt::BtSession> m_btSession;
     /// .torrent files dropped into btWatchDir; before the session goes
@@ -416,6 +432,7 @@ private:
     /// eD2K/Usenet/BitTorrent share of the global limits; after both sessions
     std::unique_ptr<BandwidthCoordinator> m_bandwidth;
     std::unique_ptr<ScheduleNetworkBridge> m_scheduleNetwork;
+    std::unique_ptr<CompletionRunner> m_completionRunner;   ///< Options > Automation
     std::unique_ptr<indexer::IndexerSearchList> m_indexerSearches;
     std::unique_ptr<indexer::IndexerFeedList> m_indexerFeeds;
     /// Replacement NZB for a failed indexer job (usenetRetryOtherNzb)

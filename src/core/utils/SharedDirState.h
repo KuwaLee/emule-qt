@@ -4,7 +4,8 @@
 /// @brief Share state of a directory, worked out from the shared-directory list.
 ///
 /// The folder tree and the Options directory tree both mark shared folders and the
-/// folders above them. These are the list questions behind those marks — ports of
+/// folders above them; the core works on the same list (SharedDirSet). These are the
+/// list questions behind that — ports of
 /// MFC's FileSystemTreeIsShared / FileSystemTreeHasSharedSubdirectory
 /// (srchybrid/SharedDirsTreeCtrl.cpp:774, :847). Header-only, Qt Core only.
 
@@ -96,6 +97,7 @@ public:
     [[nodiscard]] bool hasBelow(const QString& dir) const { return hasBelowKey(dirKey(dir)); }
     [[nodiscard]] bool containsKey(const QString& key) const { return m_dirs.contains(key); }
     [[nodiscard]] bool hasBelowKey(const QString& key) const { return m_above.contains(key); }
+    [[nodiscard]] bool isEmpty() const { return m_dirs.isEmpty(); }
     [[nodiscard]] QString dirOfKey(const QString& key) const { return m_dirs.value(key); }
     [[nodiscard]] QStringList dirs() const { return m_dirs.values(); }
 

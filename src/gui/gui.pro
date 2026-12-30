@@ -108,7 +108,9 @@ SOURCES += \
     dialogs/SkinBrowserDialog.cpp \
     app/ClickNLoadServer.cpp \
     controls/AccordionSidebar.cpp \
+    controls/ActionSidebar.cpp \
     controls/ClientListModel.cpp \
+    controls/ChatFindBar.cpp \
     controls/ForwardingListModel.cpp \
     controls/ContactsGraph.cpp \
     controls/ContentScrollArea.cpp \
@@ -147,10 +149,13 @@ SOURCES += \
     dialogs/AddFriendDialog.cpp \
     dialogs/IntegrationsPage.cpp \
     dialogs/UploadsPage.cpp \
+    dialogs/AutomationPage.cpp \
     dialogs/Ed3kHosterUploadDialog.cpp \
     dialogs/Ed3kHosterUploadPage.cpp \
     dialogs/CategoryDialog.cpp \
     dialogs/ArchivePreviewPage.cpp \
+    dialogs/MediaInfoDialog.cpp \
+    dialogs/MediaInfoPage.cpp \
     dialogs/ArchivePreviewLoader.cpp \
     dialogs/ArchivePreviewPanel.cpp \
     dialogs/ClientDetailDialog.cpp \
@@ -160,6 +165,7 @@ SOURCES += \
     dialogs/CoreScriptDialog.cpp \
     dialogs/TextFileEditDialog.cpp \
     dialogs/PhonePairDialog.cpp \
+    dialogs/QrLinkDialog.cpp \
     utils/qrcodegen/qrcodegen.cpp \
     utils/ArchivePreviewFile.cpp \
     dialogs/DetailDialog.cpp \
@@ -268,6 +274,7 @@ HEADERS += \
     dialogs/SkinBrowserDialog.h \
     app/ClickNLoadServer.h \
     controls/AccordionSidebar.h \
+    controls/ActionSidebar.h \
     controls/AbstractListView.h \
     controls/ElidedLabel.h \
     controls/LocalTextBrowser.h \
@@ -278,6 +285,7 @@ HEADERS += \
     dialogs/FileDetailsMerge.h \
     controls/SortArrowStyle.h \
     controls/ClientListModel.h \
+    controls/ChatFindBar.h \
     controls/ForwardingListModel.h \
     controls/ContactsGraph.h \
     controls/ContentScrollArea.h \
@@ -321,10 +329,13 @@ HEADERS += \
     dialogs/AddFriendDialog.h \
     dialogs/IntegrationsPage.h \
     dialogs/UploadsPage.h \
+    dialogs/AutomationPage.h \
     dialogs/Ed3kHosterUploadDialog.h \
     dialogs/Ed3kHosterUploadPage.h \
     dialogs/CategoryDialog.h \
     dialogs/ArchivePreviewPage.h \
+    dialogs/MediaInfoDialog.h \
+    dialogs/MediaInfoPage.h \
     dialogs/ArchivePreviewLoader.h \
     dialogs/ArchivePreviewPanel.h \
     dialogs/ClientDetailDialog.h \
@@ -334,6 +345,7 @@ HEADERS += \
     dialogs/CoreScriptDialog.h \
     dialogs/TextFileEditDialog.h \
     dialogs/PhonePairDialog.h \
+    dialogs/QrLinkDialog.h \
     utils/qrcodegen/qrcodegen.hpp \
     utils/ArchivePreviewFile.h \
     dialogs/DetailDialog.h \
@@ -370,6 +382,8 @@ HEADERS += \
     utils/ClientIcons.h \
     utils/BadgeIcons.h \
     utils/CountryFlags.h \
+    utils/HexId.h \
+    utils/StringPool.h \
     utils/DateTimeFormat.h \
     utils/InputHistory.h \
     utils/MassRenameAction.h \

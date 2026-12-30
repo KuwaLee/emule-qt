@@ -8,6 +8,9 @@
 
 #include "IpcMessage.h"
 #include "SingleTransfer.h"
+#include "utils/Types.h"
+
+#include "utils/HeapEstimate.h"
 
 #include <QCborArray>
 #include <QCborMap>
@@ -35,6 +38,10 @@ namespace Ed3kHosterBridge {
 
 /// Set by DaemonApp, null when absent. @p java is null without EMULE_HAVE_HOSTER_JD.
 void setHoster(ed3k::Ed3kHosterJoin* join, ed3k::Ed3kResolver* resolver, ed3k::Ed3kJavaRuntime* java);
+/// Statistics > Memory: `memHosterRows`, bytes; no key without hoster downloads.
+void insertMemory(QCborMap& stats);
+/// The rows by part (memory log).
+[[nodiscard]] HeapEstimate::Parts memoryParts();
 
 /// Account plugins and favicons (GetHosterAccountHosts, GetHosterFavicons), null when absent;
 /// its changes go out as PushHosterCatalog through @p broadcast.
@@ -99,6 +106,8 @@ void appendDownloading(QCborArray& out, const QString& owner);
 [[nodiscard]] std::optional<SingleTransfer::Job> transferJob(const QString& owner);
 /// SingleTransfer::control on the item of @p owner. False: not done.
 bool transferControl(const QString& owner, int action, qint64 value);
+/// The category list was reordered or trimmed (remapCategoryIndex).
+void remapCategories(const QHash<uint32, uint32>& oldToNew);
 /// Join owners ("h<id>") of every hoster item: all of them are ed3k joins.
 [[nodiscard]] QStringList owners();
 /// Jobs of every hoster item for the taskbar / Dock progress (DownloadProgress): Gone left out,

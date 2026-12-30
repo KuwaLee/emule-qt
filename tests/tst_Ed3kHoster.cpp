@@ -1152,6 +1152,32 @@ private slots:
         QVERIFY(!r.join->sharesRoot(root));
     }
 
+    /// the hash of its stream is handed on for the share list's cache, not with sharing off
+    void rootless_hashKeptForTheShareList()
+    {
+        for (const bool share : {true, false}) {
+            Rig r;
+            r.prefs.shareFiles = share;
+            QVERIFY(r.start(true));
+            QStringList paths;
+            std::optional<Ed3kHosterJoin::FileHash> got;
+            r.join->setHashHook([&](const QString& path, const Ed3kHosterJoin::FileHash& h) {
+                paths << path;
+                got = h;
+            });
+            const auto ids = r.join->addLinks(QStringLiteral("https://fake.example/f/1"));
+            QCOMPARE(ids.size(), 1);
+            QTRY_COMPARE_WITH_TIMEOUT(r.state(ids[0]), Ed3kHosterJoin::State::Complete, 60000);
+            QCOMPARE(paths, share ? QStringList{r.join->item(ids[0])->file} : QStringList{});
+            if (!share)
+                continue;
+            const auto want = eMule::ed3k::test::localHashOf(r.resolver.data);
+            QVERIFY(got->root == want.root);
+            QCOMPARE(got->size, std::uint64_t(r.resolver.data.size()));
+            QVERIFY(got->hashes == want.hashes);
+        }
+    }
+
     /// not with sharing off, an archive not at all (only what it holds); closed when removed
     /// with its file or sharing is switched off
     void rootless_sharedOnEd3kOnlyWhenWanted()
@@ -2502,8 +2528,10 @@ private slots:
         QVERIFY(r.start(true));
         QStringList shared;
         r.join->setPublishedHook([&shared](const QStringList& f) { shared << f; });
+        QSignalSpy finished(r.join.get(), &Ed3kHosterJoin::downloadFinished);
         const auto ids = r.join->addLinks(QStringLiteral("https://fake.example/z/1"), QStringLiteral("Rel"));
         QCOMPARE(ids.size(), 1);
+        QVERIFY(r.join->setCategory(ids[0], 3));
         QTRY_COMPARE_WITH_TIMEOUT(r.join->item(ids[0])->reason, Ed3kHosterJoin::Reason::Unpacked, 60000);
         const QString dest = QDir(r.tmp.filePath(QStringLiteral("incoming"))).filePath(QStringLiteral("Rel"));
         QCOMPARE(r.join->item(ids[0])->reasonArg, dest);
@@ -2513,6 +2541,11 @@ private slots:
         QVERIFY(QFileInfo::exists(QDir(dest).filePath(QStringLiteral("sub/b.bin"))));
         QVERIFY(!QFileInfo::exists(QDir(dest).filePath(QStringLiteral("release.zip"))));   // no archive in incoming
         QCOMPARE(shared.size(), 2);
+        // done once, with what it holds, not with the archive
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toUInt(), ids[0]);
+        QCOMPARE(finished.first().at(1).toStringList().size(), 2);
+        r.join->remapCategories({{3u, 2u}});
         // kept in Temp
         const QString kept = r.join->item(ids[0])->file;
         QVERIFY(kept.startsWith(r.tmp.filePath(QStringLiteral("temp"))));
@@ -2521,6 +2554,7 @@ private slots:
         // a restart keeps the verdict
         QVERIFY(r.restart());
         QCOMPARE(r.join->item(ids[0])->reason, Ed3kHosterJoin::Reason::Unpacked);
+        QCOMPARE(r.join->item(ids[0])->category, 2);
     }
 
     /// an archive waiting for its set on an unplugged disk is not given up: it waits for the
@@ -3086,6 +3120,69 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() - r.join->sharedLinks(id)[0].checkedAt < 60000, 10000);
         QVERIFY(!r.join->sharedLinks(id)[0].offline);
         QCOMPARE(r.join->item(id)->reason, Ed3kHosterJoin::Reason::None);
+    }
+
+    /// items.json is written for a finished item that changed, not for others' progress; a check
+    /// that only moved a link's time waits for more of them
+    void itemsJson_onlyWhenARowChanged()
+    {
+        Rig r;
+        QVERIFY(r.start(true));
+        const QString u = QStringLiteral("https://fake.example/s/rows");
+        const quint32 id = r.completeOne(u);
+        QVERIFY(id);
+        QVERIFY(r.restart(stale));
+        QString path;
+        for (QDirIterator it(r.tmp.path(), {QStringLiteral("items.json")}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();)
+            path = it.next();
+        QVERIFY(!path.isEmpty());
+        auto& writer = eMule::BackgroundFileWriter::instance();
+        const auto savedAt = [&path] {
+            return QJsonDocument::fromJson(bytesOf(path)).array().at(0).toObject().value(QStringLiteral("links"))
+                .toArray().at(0).toObject().value(QStringLiteral("checkedAt")).toInteger();
+        };
+        const qint64 before = savedAt();
+        QTRY_VERIFY_WITH_TIMEOUT(r.join->sharedLinks(id)[0].checkedAt > before, 20000);
+        // removed here: any write of it shows. An unfinished item saves meanwhile (5 s debounce)
+        writer.flush();
+        QVERIFY(QFile::remove(path));
+        r.resolver.goneUrls << QStringLiteral("https://fake.example/s/dead");
+        QCOMPARE(r.join->addLinks(QStringLiteral("https://fake.example/s/dead")).size(), 1);   // a user's action: written
+        writer.flush();
+        QVERIFY(QFile::remove(path));
+        QTest::qWait(6500);
+        writer.flush();
+        QVERIFY(!QFile::exists(path));
+        // a stop writes all, the check's time too
+        QVERIFY(r.restart());
+        QVERIFY(r.join->sharedLinks(id)[0].checkedAt > before);
+
+        // a finished item that changed is written by the debounced save
+        writer.flush();
+        QVERIFY(QFile::remove(path));
+        r.resolver.goneUrls << u;
+        QVERIFY(r.restart(stale));
+        QTRY_VERIFY_WITH_TIMEOUT(r.join->sharedLinks(id)[0].offline, 20000);
+        QTRY_VERIFY_WITH_TIMEOUT((writer.flush(), bytesOf(path).contains("\"offline\": true")), 10000);
+    }
+
+    /// the check time alone is written once its wait is over
+    void itemsJson_checkTimesWrittenLater()
+    {
+        Rig r;
+        QVERIFY(r.start(true));
+        const quint32 id = r.completeOne(QStringLiteral("https://fake.example/s/later"));
+        QVERIFY(id);
+        QVERIFY(r.restart(stale));
+        r.join->setChecksSaveMsForTests(1500);
+        QString path;
+        for (QDirIterator it(r.tmp.path(), {QStringLiteral("items.json")}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();)
+            path = it.next();
+        const QByteArray before = bytesOf(path);
+        QTRY_VERIFY_WITH_TIMEOUT(QDateTime::currentMSecsSinceEpoch() - r.join->sharedLinks(id)[0].checkedAt < 60000, 20000);
+        const QByteArray at = QByteArray::number(r.join->sharedLinks(id)[0].checkedAt);
+        QVERIFY(!before.contains(at));
+        QTRY_VERIFY_WITH_TIMEOUT((eMule::BackgroundFileWriter::instance().flush(), bytesOf(path).contains(at)), 10000);
     }
 
     /// what the user adds, retries or checks goes ahead at the resolver; a recheck does not
@@ -3808,6 +3905,58 @@ private slots:
         QCOMPARE(int(r.resolver.opened.size()), 2);
         for (const quint32 id : ids)
             QCOMPARE(r.state(id), Ed3kHosterJoin::State::Paused);
+    }
+
+    /// writeBacklogMB: what other downloads left waiting for a drive holds up the feeds to it,
+    /// not those to another drive
+    void writes_backlogPerDrive_data()
+    {
+        QTest::addColumn<bool>("sameDrive");
+        QTest::addColumn<int>("limit");
+        QTest::addColumn<bool>("waits");
+        QTest::newRow("same drive") << true << 1 << true;
+        QTest::newRow("another drive") << false << 1 << false;
+        QTest::newRow("same drive, no limit") << true << 0 << false;
+    }
+    void writes_backlogPerDrive()
+    {
+        QFETCH(bool, sameDrive);
+        QFETCH(int, limit);
+        QFETCH(bool, waits);
+        QSemaphore entered, gate;   // outlive the writer
+        Rig r;
+        r.prefs.writeBacklogMB = limit;
+        QVERIFY(r.start(true));
+        const QString stuck = r.tmp.filePath(QStringLiteral("stuck/other.part"));
+        BlockFileWriter& w = r.join->writerForTests();
+        w.setDriveResolver([stuck, sameDrive](const QString& path) {
+            return path == stuck && !sameDrive ? QStringLiteral("other") : QStringLiteral("main");
+        });
+        w.setBeforeWriteHook([&](const QString& path) {
+            if (path == stuck) {
+                entered.release();
+                gate.acquire();
+            }
+        });
+        const auto open = qScopeGuard([&gate] { gate.release(1000); });
+        w.write(stuck, 0, QByteArray(2 << 20, 's'), {});
+        QVERIFY(entered.tryAcquire(1, 5000));
+
+        const auto ids = r.join->addLinks(QStringLiteral("https://fake.example/backlog"));
+        QCOMPARE(ids.size(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(r.resolver.opens > 0, 20000);
+        if (waits) {
+            QTest::qWait(1500);
+            QCOMPARE(w.queuedBytes(), std::uint64_t(2 << 20));   // nothing of the download
+            QCOMPARE(r.join->item(ids[0])->done, std::uint64_t(0));
+        } else if (sameDrive) {
+            QTRY_VERIFY_WITH_TIMEOUT(w.queuedBytes() > std::uint64_t(2 << 20), 20000);
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(r.state(ids[0]), Ed3kHosterJoin::State::Complete, 60000);
+            QCOMPARE(w.queuedBytes(), std::uint64_t(2 << 20));   // the other drive still stands
+        }
+        gate.release(1000);
+        QTRY_COMPARE_WITH_TIMEOUT(r.state(ids[0]), Ed3kHosterJoin::State::Complete, 60000);
     }
 
     /// maxPerHoster: off, a premium hoster first in the list takes every global slot (JD
@@ -4888,6 +5037,54 @@ private slots:
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), r.resolver.data);
         QVERIFY(!QFile::exists(hashFile));   // gone with the .met at the end
+    }
+
+    /// a start and a stop that change nothing a restart goes by write no .met (hundreds of them
+    /// queued on a slow mount hung the shutdown); a changed one is written
+    void restart_unchangedMetIsNotWritten()
+    {
+        Rig r;
+        const QString url = QStringLiteral("https://fake.example/f/nowr");
+        r.resolver.data = content(3 * 1024 * 1024 + 77);
+        r.resolver.holdAfterSteps = true;   // asked, no byte comes
+        const QString temp = r.tmp.filePath(QStringLiteral("temp"));
+        const auto h = eMule::ed3k::test::localHashOf(r.resolver.data);
+        const QString rootHex = QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(h.root.bytes.data()), 32).toHex());
+        QVERIFY(writeHeld(temp, QStringLiteral("00000000000000e7"), url, r.resolver.data, 6, false, rootHex));
+        const auto run = [&](int priority) {
+            r.join = std::make_unique<Ed3kHosterJoin>(r.session, r.tmp.filePath(QStringLiteral("cfg")));
+            r.join->setResolver(&r.resolver);
+            r.join->setConfig(r.prefs, temp, r.tmp.filePath(QStringLiteral("incoming")));
+            const int opens = r.resolver.opens;
+            r.join->start();
+            const quint32 id = idOf(*r.join, url);
+            QVERIFY(id != 0);
+            QTRY_COMPARE_WITH_TIMEOUT(r.resolver.opens, opens + 1, 20000);
+            r.join->setPriority(id, priority);
+            r.join->stop();
+            eMule::BackgroundFileWriter::instance().flush();
+        };
+        QVERIFY(r.session.start(loopback(r.tmp.filePath(QStringLiteral("cfg")))));
+        r.prefs.enabled = true;
+        run(1);   // as this version writes it
+        const QString met = temp + QStringLiteral("/00000000000000e7.hoster.part.met");
+        const auto readMet = [&met] {
+            QFile f(met);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        const auto age = [&met] {
+            QFile f(met);
+            const QDateTime old = QDateTime::currentDateTime().addDays(-1);
+            return f.open(QIODevice::ReadWrite) && f.setFileTime(old, QFileDevice::FileModificationTime);
+        };
+        const QByteArray before = readMet();
+        QVERIFY(!before.isEmpty() && age());
+        run(1);
+        QCOMPARE(readMet(), before);
+        QVERIFY(QFileInfo(met).lastModified().secsTo(QDateTime::currentDateTime()) > 3600);
+        run(2);
+        QVERIFY(QFileInfo(met).lastModified().secsTo(QDateTime::currentDateTime()) < 3600);
+        QVERIFY(readMet() != before);
     }
 
     /// background scans (the daemon): start() lists and reads the .met files on a worker, the

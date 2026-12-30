@@ -3,6 +3,7 @@
 /// loopback; an open room joined by its link with posts both ways, a closed room with the
 /// out-of-band admit, a ban that drops the member's posts, the rooms across a restart.
 
+#include "utils/OfficialRooms.h"
 #include "Ed3kFriends.h"
 #include "Ed3kRoomDirectory.h"
 #include "Ed3kRooms.h"
@@ -358,7 +359,19 @@ void tst_Ed3kRooms::openRoomByLinkPostsBothWays()
     QVERIFY(!row.value(QStringLiteral("owner")).toBool());
     IpcMessage getPosts(IpcMsgType::GetEd3kRoomPosts, 10);
     getPosts.append(hexOf(*room));
-    QVERIFY(ask(&rb, getPosts).fieldArray(1).size() >= 2);
+    const QCborArray all = ask(&rb, getPosts).fieldArray(1);
+    QVERIFY(all.size() >= 2);
+    // only those sent from then on (the phone's unread counts). The posts come in order of arrival,
+    // each member's clock has its own shift: the last one isn't always the latest `sent`
+    qint64 latest = 0;
+    for (const auto& p : all)
+        latest = std::max(latest, p.toMap().value(QStringLiteral("sent")).toInteger());
+    getPosts.append(latest);
+    QVERIFY(!ask(&rb, getPosts).fieldArray(1).isEmpty());
+    IpcMessage getNewer(IpcMsgType::GetEd3kRoomPosts, 10);
+    getNewer.append(hexOf(*room));
+    getNewer.append(latest + 1);
+    QVERIFY(ask(&rb, getNewer).fieldArray(1).isEmpty());
 
     // a new nick: in the list at once; the others take it with the next presence, as one
     // presence a minute is the rate (§4.4: the one sent right after the join's is dropped)
@@ -389,6 +402,7 @@ void tst_Ed3kRooms::closedRoomAdmitRoundTrip()
     QVERIFY(made.fieldBool(0));
     const QString link = made.fieldMap(1).value(QStringLiteral("link")).toString();
     QVERIFY(link.contains(QLatin1String("&s=")));   // closed implies private
+    QVERIFY(eMule::RoomIdentity::sealedFromGateway(link));
     const auto room = Ed3kRooms::roomFrom(made.fieldMap(1).value(QStringLiteral("room")).toString());
     QVERIFY(room && ra.find(*room)->closed && ra.find(*room)->isPrivate);
 
@@ -421,6 +435,31 @@ void tst_Ed3kRooms::closedRoomAdmitRoundTrip()
     QTRY_VERIFY_WITH_TIMEOUT(texts(ra, *room).contains(QStringLiteral("sealed hello")), 30000);
     QVERIFY(post(ra, *room, QStringLiteral("welcome")).fieldBool(0));
     QTRY_VERIFY_WITH_TIMEOUT(texts(rb, *room).contains(QStringLiteral("welcome")), 30000);
+
+    // the newcomer's identity for a phone: its key, link, nick and the admit
+    const auto identityOf = [&room](Ed3kRooms& r) {
+        IpcMessage exp(IpcMsgType::ExportEd3kRoomIdentities, 8);
+        exp.append(QCborArray{hexOf(*room), QStringLiteral("00")});
+        const IpcMessage e = ask(&r, exp);
+        return eMule::RoomIdentity::fromCode(e.fieldMap(1).value(QStringLiteral("identities")).toMap().value(hexOf(*room)).toString());
+    };
+    QVERIFY(Ed3kRoomsBridge::carriesKey(IpcMsgType::ExportEd3kRoomIdentities) && !Ed3kRoomsBridge::carriesKey(IpcMsgType::GetEd3kRooms));
+    {
+        const auto id = identityOf(rb);
+        QVERIFY(id && id->isPrivate());
+        ::ed3k::Key32 seed{};
+        std::copy(id->seed.cbegin(), id->seed.cend(), reinterpret_cast<char*>(seed.data()));
+        QCOMPARE(Ed3kRooms::keyText(*::ed3k::roomMemberKey(seed)), memberKey);
+        QVERIFY(Ed3kRooms::sameRoomLink(id->link, link));
+        QCOMPARE(id->nick, QStringLiteral("newbie"));
+        QCOMPARE(Ed3kRooms::admitText(*room, std::as_bytes(std::span{id->admit.constData(), std::size_t(id->admit.size())})), text);
+    }
+    // the admit is saved with the room
+    QFile saved(db.path() + QStringLiteral("/ed3k/rooms/joined.cbor"));
+    if (!saved.exists())
+        saved.setFileName(db.path() + QStringLiteral("/rooms/joined.cbor"));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QVERIFY(!QCborValue::fromCbor(saved.readAll()).toArray().at(0).toMap().value(QStringLiteral("admit")).toByteArray().isEmpty());
 
     // a new generation by the moderator
     IpcMessage gen(IpcMsgType::ModerateEd3kRoom, 6);
@@ -462,6 +501,20 @@ void tst_Ed3kRooms::banDropsPosts()
     const auto spam = std::ranges::find_if(posts, [](const auto& p) { return p.text == QStringLiteral("spam 1"); });
     QVERIFY(spam != posts.end());
     const auto troll = spam->author;   // the deque changes below
+    // a ban that keeps them first: nothing goes, new ones are refused
+    IpcMessage keep(IpcMsgType::ModerateEd3kRoom, 3);
+    keep.append(hexOf(*room));
+    keep.append(qint64(Ed3kRooms::Moderation::BanKeep));
+    keep.append(Ed3kRooms::keyText(troll));
+    keep.append(qint64(a.now().unixS + 3600));
+    QVERIFY(ask(&ra, keep).fieldBool(0));
+    QTRY_VERIFY_WITH_TIMEOUT(ra.memberStatus(*room, troll) & ED3K_ROOM_MEMBER_BANNED_KEEP, 10000);
+    (void)post(rb, *room, QStringLiteral("spam kept out"));
+    QTest::qWait(1500);
+    QVERIFY(texts(ra, *room).contains(QStringLiteral("spam 1")));
+    QVERIFY(!texts(ra, *room).contains(QStringLiteral("spam kept out")));
+    QCOMPARE(removed.count(), 0);
+    notices.clear();
     IpcMessage ban(IpcMsgType::ModerateEd3kRoom, 4);
     ban.append(hexOf(*room));
     ban.append(qint64(Ed3kRooms::Moderation::Ban));
@@ -1283,7 +1336,7 @@ void tst_Ed3kRooms::listedRoomIsFoundAndRecommended()
         return std::ranges::count_if(directory().value(QStringLiteral("rooms")).toArray(),
                                      [](const QCborValue& r) { return r.toMap().value(QStringLiteral("official")).toBool(); });
     };
-    QCOMPARE(officialRows(), 1);
+    QCOMPARE(officialRows(), std::ptrdiff_t(eMule::kOfficialRooms.size()));
     QDeadlineTimer deadline(60000);
     // the last push of a search says it ended: the GUI asks only on a push
     bool pushedSearching = false;
@@ -1301,8 +1354,8 @@ void tst_Ed3kRooms::listedRoomIsFoundAndRecommended()
     QVERIFY(ad.search(QStringLiteral("MALADE")));
     {
         const auto f = ad.found();
-        QCOMPARE(f.size(), std::size_t(2));   // + the official room
-        QCOMPARE(std::ranges::count_if(f, &Ed3kRoomDirectory::Found::official), 1);
+        QCOMPARE(f.size(), 1 + eMule::kOfficialRooms.size());   // + the official rooms
+        QCOMPARE(std::ranges::count_if(f, &Ed3kRoomDirectory::Found::official), std::ptrdiff_t(eMule::kOfficialRooms.size()));
         QVERIFY(std::ranges::find_if(f, [](const auto& x) { return !x.official; })->own);
     }
     QTRY_VERIFY_WITH_TIMEOUT(!ad.searching(), 40000);
@@ -1359,7 +1412,7 @@ void tst_Ed3kRooms::listedRoomIsFoundAndRecommended()
     QVERIFY(rowOf(ra, *room).value(QStringLiteral("recommended")).toBool());
     // §5.1: the room info held, unlisted now, beats the entry found
     QTRY_COMPARE_WITH_TIMEOUT(rowsFound().size(), 0, 10000);
-    QCOMPARE(officialRows(), 1);
+    QCOMPARE(officialRows(), std::ptrdiff_t(eMule::kOfficialRooms.size()));
     Ed3kRoomsBridge::setDirectory(nullptr);
     ad.stop();
     bd.stop();
@@ -1403,6 +1456,7 @@ void tst_Ed3kRooms::privateChatByInvite()
     const auto chat = Ed3kRooms::roomFrom(r.fieldMap(1).value(QStringLiteral("room")).toString());
     QVERIFY(chat && *chat != *room);
     QVERIFY(ra.find(*chat)->isPrivate && ra.find(*chat)->owner);
+    QVERIFY(eMule::RoomIdentity::sealedFromGateway(ra.find(*chat)->link) && !eMule::RoomIdentity::sealedFromGateway(ra.find(*room)->link));
     QVERIFY(rowOf(ra, *chat).value(QStringLiteral("privateChat")).toBool());
     QVERIFY(rowOf(ra, *chat).value(QStringLiteral("private")).toBool());
     // the same member again: the same room

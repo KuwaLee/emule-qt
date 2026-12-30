@@ -3,11 +3,19 @@
 /// progress, status, networks), updated in place, gone files dropped, total reported;
 /// a file in eD2K's and ed3k's queue is one row with both networks.
 
+#include "prefs/Preferences.h"
 #include "panels/SharedHashingView.h"
+
+#include "utils/FileMissingNotice.h"
+#include "utils/FolderMounts.h"
 
 #include <QCborArray>
 #include <QCborMap>
+#include <QFile>
+#include <QFrame>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTreeWidget>
 
@@ -44,6 +52,7 @@ class tst_SharedHashingView : public QObject {
 private slots:
     void rowsUpdateInPlace();
     void networksMerged();
+    void openingWaitsForASlowDriveInTheBackground();
 };
 
 void tst_SharedHashingView::rowsUpdateInPlace()
@@ -93,12 +102,67 @@ void tst_SharedHashingView::networksMerged()
     QCOMPARE(c->toolTip(ColNetworks), QStringLiteral("ed3k"));
     QVERIFY(!c->icon(ColNetworks).isNull());
 
+    // Display option: names instead of the icons, on rows already there too
+    QCOMPARE(c->text(ColNetworks), QString());
+    thePrefs.setShowNetworkNames(true);
+    const auto restore = qScopeGuard([] { thePrefs.setShowNetworkNames(false); });
+    view.showRows({row(QStringLiteral("/data/a.mkv"), 1000, 500, 0), row(QStringLiteral("/data/a.mkv"), 1000, 0, 2, 1),
+                   row(QStringLiteral("/data/c.iso"), 2000, 200, 0, 1)},
+                  3);
+    QCOMPARE(a->text(ColNetworks), QStringLiteral("eD2K, ed3k"));
+    QCOMPARE(c->text(ColNetworks), QStringLiteral("ed3k"));
+    QVERIFY(c->icon(ColNetworks).isNull());
+    thePrefs.setShowNetworkNames(false);
+
     // eD2K done with a: ed3k's alone
     view.showRows({row(QStringLiteral("/data/a.mkv"), 1000, 100, 0, 1)}, 1);
     QCOMPARE(view.list()->topLevelItemCount(), 1);
     QCOMPARE(view.list()->topLevelItem(0), a);
     QCOMPARE(a->toolTip(ColNetworks), QStringLiteral("ed3k"));
+    QCOMPARE(a->text(ColNetworks), QString());
+    QVERIFY(!a->icon(ColNetworks).isNull());
     QCOMPARE(a->data(ColProgress, Qt::UserRole).toDouble(), 10.0);
+}
+
+/// The check before Open File / Open Folder of every list (FileMissingNotice)
+void tst_SharedHashingView::openingWaitsForASlowDriveInTheBackground()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString path = tmp.filePath(QStringLiteral("a.mkv"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const auto notices = [](const QWidget& w) { return w.findChildren<QFrame*>(QStringLiteral("fileMissingNotice")).size(); };
+
+    QWidget window;
+    int opened = 0;
+    const auto open = [&opened] { ++opened; };
+    // local disk: at once
+    whenLocalFile(&window, path, {}, open);
+    QCOMPARE(opened, 1);
+
+    setManualFolderMounts({tmp.path()});
+    const auto restore = qScopeGuard([] { setManualFolderMounts({}); });
+    whenLocalFile(&window, path, {}, open);
+    QCOMPARE(opened, 1);   // the window goes on meanwhile
+    QTRY_COMPARE(opened, 2);
+    QCOMPARE(notices(window), 0);
+
+    whenLocalFile(&window, tmp.filePath(QStringLiteral("gone.mkv")), {}, open);
+    QTRY_COMPARE(notices(window), 1);
+    QCOMPARE(opened, 2);
+
+    // the first one there; and nothing for a window closed meanwhile
+    QString found;
+    findLocalFile(&window, {QString(), tmp.filePath(QStringLiteral("gone.mkv")), path}, [&found](const QString& f) { found = f; });
+    QTRY_COMPARE(found, path);
+    {
+        QWidget closed;
+        whenLocalFile(&closed, path, {}, open);
+    }
+    QTest::qWait(200);
+    QCOMPARE(opened, 2);
 }
 
 QTEST_MAIN(tst_SharedHashingView)

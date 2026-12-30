@@ -72,8 +72,8 @@ namespace eMule {
 // ===========================================================================
 
 PartFile::PartFile(uint32 category)
-    : m_category(category)
 {
+    m_category = category;
     initPartFile();
 }
 
@@ -2377,13 +2377,10 @@ uint32 PartFile::maxSourcePerFileUDP() const
     return std::min<uint32>((maxSources() * 3) / 4, MAX_SOURCES_FILE_UDP);
 }
 
-bool PartFile::isPreviewableFileType() const
+bool PartFile::isPreviewableFileType(const QString& name) const
 {
-    const ED2KFileType type = getED2KFileTypeID(fileName());
     // .ogg is Audio by name; an Ogg film is a video (#96)
-    return type == ED2KFileType::Video || type == ED2KFileType::Archive
-        || fileName().endsWith(QStringLiteral(".iso"), Qt::CaseInsensitive)
-        || containerCheckIfResolved().hasVideo;
+    return isPreviewableName(name) || containerCheckIfResolved().hasVideo;
 }
 
 bool PartFile::previewNeedsLastPart() const
@@ -2470,7 +2467,7 @@ void PartFile::updatePartsInfo()
         && std::ranges::none_of(m_srcPartFrequency, [](uint16 n) { return n == 0; }))
         m_lastSeenComplete = now;
 
-    emit notifier()->fileUpdated();
+    emitFileUpdated();
     noteChanged();
 }
 
@@ -3715,7 +3712,7 @@ void PartFile::updateFileRatingCommentAvail(bool /*forceUpdate*/)
     }
 
     // Aggregate from Kad notes cache
-    for (const auto& [publisherId, note] : m_kadNotesCache) {
+    for (const auto& [publisherId, note] : kadNotesCache()) {
         if (!note.comment.isEmpty())
             hasNewComment = true;
         if (note.rating > 0 && note.rating <= 5) {

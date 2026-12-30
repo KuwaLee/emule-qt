@@ -5,6 +5,7 @@
 #include "controls/FolderTreeModel.h"
 #include "controls/TreeLoadSpinner.h"
 #include "utils/DiskWaitWatch.h"
+#include "utils/FileMissingNotice.h"
 #include "utils/FolderLister.h"
 #include "utils/PathUtils.h"
 #include "dialogs/OptionsDialog.h"
@@ -14,6 +15,7 @@
 #include "utils/Log.h"
 #include "utils/MenuUtils.h"
 #include "dialogs/IntegrationsPage.h"
+#include "dialogs/AutomationPage.h"
 #include "dialogs/UploadsPage.h"
 #include "dialogs/Ed3kHosterUploadPage.h"
 #include "utils/ClientIcons.h"
@@ -300,6 +302,8 @@ OptionsDialog::OptionsDialog(IpcClient* ipc, StatisticsPanel* statsPanel,
     connect(m_transferDoubleClickCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_showDwlPercentageCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_downloadBarModeCombo, &QComboBox::currentIndexChanged, this, &OptionsDialog::markDirty);
+    connect(m_simpleUploadBarCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
+    connect(m_showNetworkNamesCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_dateFormatCombo, &QComboBox::currentIndexChanged, this, &OptionsDialog::markDirty);
     // the language sample follows the General page's pick before it is saved
     connect(m_langCombo, &QComboBox::currentIndexChanged, this, &OptionsDialog::refreshDateFormatSamples);
@@ -308,6 +312,9 @@ OptionsDialog::OptionsDialog(IpcClient* ipc, StatisticsPanel* statsPanel,
     connect(m_showStatusBarFreeSpaceCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_showStatusBarSessionTotalsCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_showCatTabInfosCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
+    connect(m_categoryListCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
+    connect(m_categoryTabLimitSpin, &QSpinBox::valueChanged, this, &OptionsDialog::markDirty);
+    connect(m_categoryListGroupsCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_autoRemoveFinishedCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_showTransToolbarCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     for (QCheckBox* c : {m_downloadStatusFilterCheck, m_torrentStatusFilterCheck, m_hosterStatusFilterCheck})
@@ -426,6 +433,7 @@ OptionsDialog::OptionsDialog(IpcClient* ipc, StatisticsPanel* statsPanel,
     connect(m_archiveRecursiveCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_videoPlayerCmdEdit, &QLineEdit::textChanged, this, &OptionsDialog::markDirty);
     connect(m_videoPlayerArgsEdit, &QLineEdit::textChanged, this, &OptionsDialog::markDirty);
+    connect(m_previewSkipsGapsCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
 
     // Notifications page
     connect(m_noSoundRadio, &QRadioButton::toggled, this, &OptionsDialog::markDirty);
@@ -515,6 +523,7 @@ OptionsDialog::OptionsDialog(IpcClient* ipc, StatisticsPanel* statsPanel,
     connect(m_logA4AFCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_logUlDlEventsCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_logRawSocketPacketsCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
+    connect(m_logMemoryUsageCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_logWebServerCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_logPublicIPCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_logFakeCheckSharedCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
@@ -833,6 +842,8 @@ void OptionsDialog::setupSidebar()
         // no MFC original: PowerShare (MorphXT)
         {PageUploads,       QT_TR_NOOP("Uploads"),             QStyle::SP_ArrowUp,                "Upload.ico"},
         {PageScheduler,     QT_TR_NOOP("Scheduler"),           QStyle::SP_DialogResetButton,      "Scheduler.ico"},
+        // no MFC original
+        {PageAutomation,    QT_TR_NOOP("Automation"),          QStyle::SP_ComputerIcon,           "Start.ico"},
         {PageWebInterface,  QT_TR_NOOP("Web Interface"),       QStyle::SP_DriveNetIcon,           "Web.ico"},
         // indexers and feeds serve Usenet and BitTorrent alike: one page, two tabs
         {PageIndexers,      QT_TR_NOOP("Indexers/RSS"),        QStyle::SP_FileDialogContentsView, "UsenetSearch.ico"},
@@ -1006,7 +1017,7 @@ void OptionsDialog::setupPages()
     addPage(PageBtI2p,          new QWidget(this));
 #endif
     addPage(PageEd3kExtended,   m_ed3kPages->extendedPage());
-    m_integrationsPage = new IntegrationsPage(this);
+    m_integrationsPage = new IntegrationsPage(m_ipc, this);
     connect(m_integrationsPage, &IntegrationsPage::changed, this, &OptionsDialog::markDirty);
     addPage(PageIntegrations,   m_integrationsPage);
     addPage(PageUsenetExtended, m_usenetExtendedPage);   // built by createUsenetPage()
@@ -1027,6 +1038,9 @@ void OptionsDialog::setupPages()
 #else
     addPage(PageBtSecurity,     new QWidget(this));
 #endif
+    m_automationPage = new AutomationPage(!m_ipc || m_ipc->isLocalConnection(), this);
+    connect(m_automationPage, &AutomationPage::changed, this, &OptionsDialog::markDirty);
+    addPage(PageAutomation,     m_automationPage);
     connect(m_ed3kPages, &Ed3kOptionsPages::changed, this, &OptionsDialog::markDirty);
     // single transfer mode (ed3k only): greyed while ed3k or the network is off
     for (QCheckBox* check : {m_ed3kPages->nodeEnabledCheck(), m_usenetEnabledCheck, m_btEnabledCheck})
@@ -1413,6 +1427,18 @@ QWidget* OptionsDialog::createDisplayPage()
     barModeRow->addStretch();
     layout->addLayout(barModeRow);
 
+    m_simpleUploadBarCheck = new QCheckBox(tr("Simple upload progress bar with percentage"), page);
+    m_simpleUploadBarCheck->setToolTip(
+        tr("Obtained Parts of uploading and queued clients: one plain bar filled from left to right "
+           "up to the share of the file the client has, without chunk details."));
+    layout->addWidget(m_simpleUploadBarCheck);
+
+    m_showNetworkNamesCheck = new QCheckBox(tr("Show network names instead of icons"), page);
+    m_showNetworkNamesCheck->setToolTip(
+        tr("The Networks column of all lists names the networks. Off: it shows their icons, "
+           "the names are in the tooltip."));
+    layout->addWidget(m_showNetworkNamesCheck);
+
     // index = DateFormatMode; item texts get a sample in refreshDateFormatSamples() (#250)
     auto* dateFormatRow = new QHBoxLayout;
     dateFormatRow->addWidget(new QLabel(tr("Date format"), page));
@@ -1451,6 +1477,30 @@ QWidget* OptionsDialog::createDisplayPage()
 
     m_showCatTabInfosCheck = new QCheckBox(tr("Show download info on category tabs"), page);
     layout->addWidget(m_showCatTabInfosCheck);
+
+    // As qBittorrent's category list, once the tabs get too many
+    auto* categoryListRow = new QHBoxLayout;
+    m_categoryListCheck = new QCheckBox(tr("Drop-down list of categories, when there are more than:"), page);
+    m_categoryListCheck->setToolTip(
+        tr("The first categories stay tabs, a button beside them lists all of them with their number "
+           "of files. In every window with categories. Off: each category has a tab."));
+    categoryListRow->addWidget(m_categoryListCheck);
+    m_categoryTabLimitSpin = new QSpinBox(page);
+    m_categoryTabLimitSpin->setRange(1, kMaxCategories);
+    categoryListRow->addWidget(m_categoryTabLimitSpin);
+    categoryListRow->addStretch();
+    layout->addLayout(categoryListRow);
+    connect(m_categoryListCheck, &QCheckBox::toggled, m_categoryTabLimitSpin, &QWidget::setEnabled);
+
+    auto* categoryGroupsRow = new QHBoxLayout;
+    categoryGroupsRow->setContentsMargins(20, 0, 0, 0);
+    m_categoryListGroupsCheck = new QCheckBox(tr("Group categories by name in the drop-down list"), page);
+    m_categoryListGroupsCheck->setToolTip(
+        tr("Categories named like \"TV/Anime\", \"TV - Anime\" or \"TV: Anime\" are listed indented below "
+           "\"TV\". Only the list looks different, the categories stay as they are."));
+    categoryGroupsRow->addWidget(m_categoryListGroupsCheck);
+    layout->addLayout(categoryGroupsRow);
+    connect(m_categoryListCheck, &QCheckBox::toggled, m_categoryListGroupsCheck, &QWidget::setEnabled);
 
     m_autoRemoveFinishedCheck = new QCheckBox(tr("Auto clear completed downloads"), page);
     layout->addWidget(m_autoRemoveFinishedCheck);
@@ -2453,13 +2503,13 @@ QWidget* OptionsDialog::createDirectoriesPage()
         const QString path = FolderLister::askUncShare(this);
         if (path.isEmpty())
             return;
-        auto paths = sharedDirsChecked();
-        if (!SharedDirState::isSharedDir(paths, path)) {
+        if (!SharedDirState::isSharedDir(sharedDirsChecked(), path)) {
             if (!thePrefs.isShareableDirectory(path))
                 return;
-            paths.append(path);
-            setSharedDirsChecked(paths);   // adds its root
-            markDirty();   // setCheckedPaths() emits no dataChanged
+            m_folderTreeModel->checkPath(path);
+            for (const QString& root : uncShareRoots({path}))
+                m_folderTreeModel->addRoot(root, uncLabel(root));
+            markDirty();   // checkPath() emits no dataChanged
         }
         m_folderTreeModel->reveal(path);
     });
@@ -2691,6 +2741,14 @@ QWidget* OptionsDialog::createFilesPage()
     videoLayout->addWidget(new QLabel(tr("Arguments"), videoGroup));
     m_videoPlayerArgsEdit = new QLineEdit(videoGroup);
     videoLayout->addWidget(m_videoPlayerArgsEdit);
+
+    m_previewSkipsGapsCheck = new QCheckBox(tr("Skip missing parts while no source is sending"), videoGroup);
+    m_previewSkipsGapsCheck->setToolTip(
+        tr("Preview of an unfinished eD2K or ed3k download with \"Enable seeking in downloads\" on: "
+           "when no source has sent for 3 seconds, the player runs on through parts not downloaded "
+           "yet, without a proper picture there. Off: it waits for them, and many players then hang "
+           "and ignore further seeks."));
+    videoLayout->addWidget(m_previewSkipsGapsCheck);
 
     layout->addWidget(videoGroup);
 
@@ -3712,6 +3770,16 @@ QWidget* OptionsDialog::createWebInterfacePage()
                                      "at /api/v1/docs. Calls need the API key."));
     generalLayout->addWidget(m_webRestApiCheck);
 
+    // corsAllowedOrigins entry of the website; REST API only
+    auto* playgroundLayout = new QHBoxLayout;
+    playgroundLayout->addSpacing(20);
+    m_webPlaygroundCheck = new QCheckBox(tr("Allow the API playground on emule-qt.org"));
+    m_webPlaygroundCheck->setToolTip(tr("Lets the page emule-qt.org/pub/api/ call this core from your browser. "
+                                        "Calls still need the API key."));
+    playgroundLayout->addWidget(m_webPlaygroundCheck);
+    playgroundLayout->addStretch(1);
+    generalLayout->addLayout(playgroundLayout);
+
     // Its own switch: an AI assistant can be let in without opening the REST API.
     auto* mcpLayout = new QHBoxLayout;
     m_webMcpCheck = new QCheckBox(tr("Enable MCP server for AI assistants"));
@@ -3878,6 +3946,7 @@ QWidget* OptionsDialog::createWebInterfacePage()
         markDirty();
     });
     connect(m_webMcpReadOnlyCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
+    connect(m_webPlaygroundCheck, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_webHttpsCheck, &QCheckBox::toggled, this, [this] {
         updateWebEnabledStates();
         markDirty();
@@ -5552,7 +5621,8 @@ QWidget* OptionsDialog::createFeedsPage()
     m_feedNetworkCombo->setToolTip(
         tr("Where this feed's releases are queued. Detection reads magnet links, "
            ".torrent links and the enclosure type; pick BitTorrent for a tracker "
-           "feed that gives none of these."));
+           "feed that gives none of these.\n\nWith Usenet or BitTorrent picked, "
+           "ed2k and ed3k links are not read."));
     form->addRow(tr("Network:"), m_feedNetworkCombo);
 
     m_feedAcceptEdit = new QLineEdit(details);
@@ -5642,8 +5712,28 @@ QWidget* OptionsDialog::createFeedsPage()
     form->addRow(QString(), checkRow);
 
     mainLayout->addWidget(details);
+
+    // -- For every feed -----------------------------------------------------
+    auto* common = new QGroupBox(tr("All feeds"), page);
+    auto* commonLayout = new QVBoxLayout(common);
+    m_feedFileLinksCheck = new QCheckBox(tr("Read ed2k and ed3k links"), common);
+    m_feedFileLinksCheck->setToolTip(
+        tr("An RSS address can also list ed2k and ed3k file links, as the link of an "
+           "entry or in its text. They are queued like the feed's other releases. "
+           "Entries with an NZB or a torrent keep using that."));
+    commonLayout->addWidget(m_feedFileLinksCheck);
+    m_feedEnhanceCheck = new QCheckBox(tr("Enhance feed data for Sonarr and Radarr"), common);
+    m_feedEnhanceCheck->setToolTip(
+        tr("Helps Sonarr and Radarr recognise eD2K files: adds the IMDb id when the name "
+           "clearly fits, offers a file's other names as releases of their own, and moves "
+           "the year of a movie next to its title. The Integrations page then also shows "
+           "what is being searched."));
+    commonLayout->addWidget(m_feedEnhanceCheck);
+    mainLayout->addWidget(common);
     mainLayout->addStretch();
 
+    for (QCheckBox* check : {m_feedFileLinksCheck, m_feedEnhanceCheck})
+        connect(check, &QCheckBox::toggled, this, &OptionsDialog::markDirty);
     connect(m_feedTable, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
         applyFeedDetails();
@@ -5789,16 +5879,14 @@ void OptionsDialog::loadDownloadCategories()
             m_feedDownloadCategoryCombo->clear();
             m_feedDownloadCategoryCombo->addItem(tr("No category"), 0);
 
-            int i = 0;
-            for (const auto& value : resp.fieldArray(1)) {
-                // Index 0 is the implicit "All", which is not a category a feed
-                // files into — it is the absence of one, already offered above.
-                if (i++ == 0 || !value.isMap())
-                    continue;
-                const QString title = value.toMap().value(QStringLiteral("title")).toString();
-                m_feedDownloadCategoryCombo->addItem(
-                    title.isEmpty() ? QStringLiteral("?") : title, i - 1);
-            }
+            QStringList titles;
+            for (const auto& value : resp.fieldArray(1))
+                titles << value.toMap().value(QStringLiteral("title")).toString();
+            titles = uniqueCategoryTitles(titles);
+            // Index 0 is the implicit "All", which is not a category a feed
+            // files into — it is the absence of one, already offered above.
+            for (int i = 1; i < titles.size(); ++i)
+                m_feedDownloadCategoryCombo->addItem(titles.at(i), i);
 
             const int row = m_feedDownloadCategoryCombo->findData(previous);
             m_feedDownloadCategoryCombo->setCurrentIndex(row >= 0 ? row : 0);
@@ -7173,6 +7261,11 @@ QWidget* OptionsDialog::createExtendedPage()
     m_logRawSocketPacketsCheck = new QCheckBox(tr("Log raw socket packets"), verboseGroup);
     verboseLayout->addWidget(m_logRawSocketPacketsCheck);
 
+    m_logMemoryUsageCheck = new QCheckBox(tr("Log memory usage"), verboseGroup);
+    m_logMemoryUsageCheck->setToolTip(tr("Every 10 minutes the core writes to the verbose log what its memory is used for. "
+                                         "Helps to find out why it uses a lot."));
+    verboseLayout->addWidget(m_logMemoryUsageCheck);
+
     m_logWebServerCheck = new QCheckBox(tr("Log web server requests"), verboseGroup);
     verboseLayout->addWidget(m_logWebServerCheck);
 
@@ -7410,6 +7503,7 @@ QWidget* OptionsDialog::createExtendedPage()
         m_logA4AFCheck->setEnabled(on);
         m_logUlDlEventsCheck->setEnabled(on);
         m_logRawSocketPacketsCheck->setEnabled(on);
+        m_logMemoryUsageCheck->setEnabled(on);
         m_logWebServerCheck->setEnabled(on);
     });
 
@@ -8002,6 +8096,8 @@ void OptionsDialog::loadSettings()
     m_transferDoubleClickCheck->setChecked(thePrefs.transferDoubleClick());
     m_showDwlPercentageCheck->setChecked(thePrefs.showDwlPercentage());
     m_downloadBarModeCombo->setCurrentIndex(thePrefs.downloadBarMode());
+    m_simpleUploadBarCheck->setChecked(thePrefs.simpleUploadBar());
+    m_showNetworkNamesCheck->setChecked(thePrefs.showNetworkNames());
     refreshDateFormatSamples();
     m_dateFormatCombo->setCurrentIndex(static_cast<int>(dateFormatModeFromInt(theUiState.dateFormat())));
     m_showActiveDownloadsBoldCheck->setChecked(thePrefs.showActiveDownloadsBold());
@@ -8009,6 +8105,12 @@ void OptionsDialog::loadSettings()
     m_showStatusBarFreeSpaceCheck->setChecked(thePrefs.showStatusBarFreeSpace());
     m_showStatusBarSessionTotalsCheck->setChecked(thePrefs.showStatusBarSessionTotals());
     m_showCatTabInfosCheck->setChecked(thePrefs.showCatTabInfos());
+    const int categoryTabLimit = thePrefs.categoryTabLimit();
+    m_categoryListCheck->setChecked(categoryTabLimit > 0);
+    m_categoryTabLimitSpin->setValue(categoryTabLimit > 0 ? categoryTabLimit : Preferences::kDefaultCategoryTabLimit);
+    m_categoryTabLimitSpin->setEnabled(categoryTabLimit > 0);
+    m_categoryListGroupsCheck->setChecked(thePrefs.categoryListGroups());
+    m_categoryListGroupsCheck->setEnabled(categoryTabLimit > 0);
     m_autoRemoveFinishedCheck->setChecked(thePrefs.autoRemoveFinishedDownloads());
     m_showTransToolbarCheck->setChecked(thePrefs.showTransToolbar());
     m_downloadStatusFilterCheck->setChecked(theUiState.showDownloadStatusFilter());
@@ -8264,6 +8366,8 @@ void OptionsDialog::saveSettings()
     thePrefs.setTransferDoubleClick(m_transferDoubleClickCheck->isChecked());
     thePrefs.setShowDwlPercentage(m_showDwlPercentageCheck->isChecked());
     thePrefs.setDownloadBarMode(m_downloadBarModeCombo->currentIndex());
+    thePrefs.setSimpleUploadBar(m_simpleUploadBarCheck->isChecked());
+    thePrefs.setShowNetworkNames(m_showNetworkNamesCheck->isChecked());
     // GUI-only like the language; applies now, lists repaint after the dialog
     theUiState.setDateFormat(m_dateFormatCombo->currentIndex());
     thePrefs.setDateFormat(m_dateFormatCombo->currentIndex());
@@ -8273,6 +8377,8 @@ void OptionsDialog::saveSettings()
     thePrefs.setShowStatusBarFreeSpace(m_showStatusBarFreeSpaceCheck->isChecked());
     thePrefs.setShowStatusBarSessionTotals(m_showStatusBarSessionTotalsCheck->isChecked());
     thePrefs.setShowCatTabInfos(m_showCatTabInfosCheck->isChecked());
+    thePrefs.setCategoryTabLimit(m_categoryListCheck->isChecked() ? m_categoryTabLimitSpin->value() : 0);
+    thePrefs.setCategoryListGroups(m_categoryListGroupsCheck->isChecked());
     thePrefs.setAutoRemoveFinishedDownloads(m_autoRemoveFinishedCheck->isChecked());
     thePrefs.setShowTransToolbar(m_showTransToolbarCheck->isChecked());
     if (m_downloadStatusFilterCheck->isChecked() != theUiState.showDownloadStatusFilter())
@@ -8522,11 +8628,9 @@ void OptionsDialog::saveSettings()
         req.append(m_incomingDirEdit->text());
         req.append(QStringLiteral("tempDirs"));
         req.append(QCborArray::fromStringList(tempDirsFromEdit()));
-        req.append(QStringLiteral("sharedDirs"));
-        QCborArray sharedArr;
-        for (const auto& p : sharedDirsChecked())
-            sharedArr.append(p);
-        req.append(sharedArr);
+        req.append(QStringLiteral("sharedDirsEdit"));
+        req.append(m_folderTreeModel->sharedDirsEdit().toCbor());
+        m_folderTreeModel->sharedDirsSent();
 
         // Files page (daemon-side)
         req.append(QStringLiteral("addNewFilesPaused"));
@@ -8543,6 +8647,8 @@ void OptionsDialog::saveSettings()
         req.append(m_previewPrioCheck->isChecked());
         req.append(QStringLiteral("downloadSeeking"));
         req.append(m_downloadSeekingCheck->isChecked());
+        req.append(QStringLiteral("previewSkipsGaps"));
+        req.append(m_previewSkipsGapsCheck->isChecked());
         req.append(QStringLiteral("startNextPausedFile"));
         req.append(m_startNextPausedCheck->isChecked());
         req.append(QStringLiteral("startNextPausedFileSameCat"));
@@ -8730,6 +8836,10 @@ void OptionsDialog::saveSettings()
         req.append(static_cast<qint64>(m_indexerTimeoutSpin->value()));
         req.append(QStringLiteral("indexerCapsRefreshDays"));
         req.append(static_cast<qint64>(m_indexerCapsRefreshSpin->value()));
+        req.append(QStringLiteral("indexerEnhanceFeed"));
+        req.append(m_feedEnhanceCheck->isChecked());
+        req.append(QStringLiteral("indexerFeedFileLinks"));
+        req.append(m_feedFileLinksCheck->isChecked());
 
 #ifdef EMULE_HAVE_BITTORRENT
         // BitTorrent page
@@ -8797,6 +8907,7 @@ void OptionsDialog::saveSettings()
 
         m_integrationsPage->appendTo(req);
         m_uploadsPage->appendTo(req);
+        m_automationPage->appendTo(req);
 #ifdef EMULE_HAVE_HOSTER_UPLOAD
         m_hosterUploadPage->appendTo(req);
 #endif
@@ -8810,6 +8921,8 @@ void OptionsDialog::saveSettings()
         req.append(m_webMcpCheck->isChecked());
         req.append(QStringLiteral("webServerMcpReadOnly"));
         req.append(m_webMcpReadOnlyCheck->isChecked());
+        req.append(QStringLiteral("webServerWebsitePlayground"));
+        req.append(m_webPlaygroundCheck->isChecked());
         req.append(QStringLiteral("webServerGzipEnabled"));
         req.append(m_webGzipCheck->isChecked());
         req.append(QStringLiteral("webServerUPnP"));
@@ -8961,6 +9074,8 @@ void OptionsDialog::saveSettings()
         req.append(m_logUlDlEventsCheck->isChecked());
         req.append(QStringLiteral("logRawSocketPackets"));
         req.append(m_logRawSocketPacketsCheck->isChecked());
+        req.append(QStringLiteral("logMemoryUsage"));
+        req.append(m_logMemoryUsageCheck->isChecked());
         req.append(QStringLiteral("logWebServer"));
         req.append(m_logWebServerCheck->isChecked());
         req.append(QStringLiteral("logPublicIP"));
@@ -9052,6 +9167,10 @@ void OptionsDialog::saveSettings()
         req.append(m_showDwlPercentageCheck->isChecked());
         req.append(QStringLiteral("downloadBarMode"));
         req.append(static_cast<qint64>(m_downloadBarModeCombo->currentIndex()));
+        req.append(QStringLiteral("simpleUploadBar"));
+        req.append(m_simpleUploadBarCheck->isChecked());
+        req.append(QStringLiteral("showNetworkNames"));
+        req.append(m_showNetworkNamesCheck->isChecked());
         req.append(QStringLiteral("dateFormat"));   // web interface dates
         req.append(static_cast<qint64>(m_dateFormatCombo->currentIndex()));
         req.append(QStringLiteral("showActiveDownloadsBold"));
@@ -9064,6 +9183,10 @@ void OptionsDialog::saveSettings()
         req.append(m_showStatusBarSessionTotalsCheck->isChecked());
         req.append(QStringLiteral("showCatTabInfos"));
         req.append(m_showCatTabInfosCheck->isChecked());
+        req.append(QStringLiteral("categoryTabLimit"));
+        req.append(static_cast<qint64>(m_categoryListCheck->isChecked() ? m_categoryTabLimitSpin->value() : 0));
+        req.append(QStringLiteral("categoryListGroups"));
+        req.append(m_categoryListGroupsCheck->isChecked());
         req.append(QStringLiteral("autoRemoveFinishedDownloads"));
         req.append(m_autoRemoveFinishedCheck->isChecked());
         req.append(QStringLiteral("showTransToolbar"));
@@ -9244,7 +9367,8 @@ void OptionsDialog::saveSettings()
         // Directories page fallback
         thePrefs.setIncomingDir(m_incomingDirEdit->text());
         thePrefs.setTempDirs(tempDirsFromEdit());
-        thePrefs.setSharedDirs(sharedDirsChecked());
+        thePrefs.editSharedDirs(m_folderTreeModel->sharedDirsEdit());
+        m_folderTreeModel->sharedDirsSent();
 
         // Files page (daemon-side) fallback
         thePrefs.setAddNewFilesPaused(m_addFilesPausedCheck->isChecked());
@@ -9254,6 +9378,7 @@ void OptionsDialog::saveSettings()
         thePrefs.setTransferFullChunks(m_transferFullChunksCheck->isChecked());
         thePrefs.setPreviewPrio(m_previewPrioCheck->isChecked());
         thePrefs.setDownloadSeeking(m_downloadSeekingCheck->isChecked());
+        thePrefs.setPreviewSkipsGaps(m_previewSkipsGapsCheck->isChecked());
         thePrefs.setStartNextPausedFile(m_startNextPausedCheck->isChecked());
         thePrefs.setStartNextPausedFileSameCat(m_preferSameCatCheck->isChecked());
         thePrefs.setStartNextPausedFileOnlySameCat(m_onlySameCatCheck->isChecked());
@@ -9371,6 +9496,7 @@ void OptionsDialog::saveSettings()
         thePrefs.setLogA4AF(m_logA4AFCheck->isChecked());
         thePrefs.setLogUlDlEvents(m_logUlDlEventsCheck->isChecked());
         thePrefs.setLogRawSocketPackets(m_logRawSocketPacketsCheck->isChecked());
+        thePrefs.setLogMemoryUsage(m_logMemoryUsageCheck->isChecked());
         thePrefs.setLogWebServer(m_logWebServerCheck->isChecked());
         thePrefs.setLogPublicIP(m_logPublicIPCheck->isChecked());
         thePrefs.setLogFakeCheckShared(m_logFakeCheckSharedCheck->isChecked());
@@ -9610,6 +9736,7 @@ void OptionsDialog::fillDaemonSettings(const QCborMap& prefs)
     m_transferFullChunksCheck->setChecked(prefs.value(QStringLiteral("transferFullChunks")).toBool(true));
     m_previewPrioCheck->setChecked(prefs.value(QStringLiteral("previewPrio")).toBool());
     m_downloadSeekingCheck->setChecked(prefs.value(QStringLiteral("downloadSeeking")).toBool());
+    m_previewSkipsGapsCheck->setChecked(prefs.value(QStringLiteral("previewSkipsGaps")).toBool(true));
     bool startNext = prefs.value(QStringLiteral("startNextPausedFile")).toBool();
     m_startNextPausedCheck->setChecked(startNext);
     m_preferSameCatCheck->setEnabled(startNext);
@@ -9833,6 +9960,8 @@ void OptionsDialog::fillDaemonSettings(const QCborMap& prefs)
         static_cast<int>(prefs.value(QStringLiteral("indexerTimeoutSeconds")).toInteger(30)));
     m_indexerCapsRefreshSpin->setValue(
         static_cast<int>(prefs.value(QStringLiteral("indexerCapsRefreshDays")).toInteger(7)));
+    m_feedEnhanceCheck->setChecked(prefs.value(QStringLiteral("indexerEnhanceFeed")).toBool(true));
+    m_feedFileLinksCheck->setChecked(prefs.value(QStringLiteral("indexerFeedFileLinks")).toBool(true));
 
 #ifdef EMULE_HAVE_BITTORRENT
     // BitTorrent page. Defaults stand in for an older daemon without the keys.
@@ -9872,6 +10001,7 @@ void OptionsDialog::fillDaemonSettings(const QCborMap& prefs)
 #endif
     m_integrationsPage->load(prefs);
     m_uploadsPage->load(prefs);
+    m_automationPage->load(prefs);
 #ifdef EMULE_HAVE_HOSTER_UPLOAD
     m_hosterUploadPage->load(prefs);
 #endif
@@ -9899,6 +10029,7 @@ void OptionsDialog::fillDaemonSettings(const QCborMap& prefs)
     m_webRestApiCheck->setChecked(prefs.value(QStringLiteral("webServerRestApiEnabled")).toBool());
     m_webMcpCheck->setChecked(prefs.value(QStringLiteral("webServerMcpEnabled")).toBool());
     m_webMcpReadOnlyCheck->setChecked(prefs.value(QStringLiteral("webServerMcpReadOnly")).toBool());
+    m_webPlaygroundCheck->setChecked(prefs.value(QStringLiteral("webServerWebsitePlayground")).toBool());
     m_webGzipCheck->setChecked(prefs.value(QStringLiteral("webServerGzipEnabled")).toBool(true));
     m_webUPnPCheck->setChecked(prefs.value(QStringLiteral("webServerUPnP")).toBool());
     m_webPortSpin->setValue(static_cast<int>(prefs.value(QStringLiteral("webServerPort")).toInteger(4711)));
@@ -9990,6 +10121,8 @@ void OptionsDialog::fillDaemonSettings(const QCborMap& prefs)
     m_logUlDlEventsCheck->setEnabled(verboseOn);
     m_logRawSocketPacketsCheck->setChecked(prefs.value(QStringLiteral("logRawSocketPackets")).toBool());
     m_logRawSocketPacketsCheck->setEnabled(verboseOn);
+    m_logMemoryUsageCheck->setChecked(prefs.value(QStringLiteral("logMemoryUsage")).toBool());
+    m_logMemoryUsageCheck->setEnabled(verboseOn);
     m_logWebServerCheck->setChecked(prefs.value(QStringLiteral("logWebServer")).toBool());
     m_logWebServerCheck->setEnabled(verboseOn);
     m_logPublicIPCheck->setChecked(prefs.value(QStringLiteral("logPublicIP")).toBool());
@@ -10160,6 +10293,7 @@ void OptionsDialog::updateWebEnabledStates()
     const bool mcpOn  = m_webMcpCheck->isChecked();        // MCP endpoint
     const bool anyOn  = webOn || restOn || mcpOn;
     m_webMcpReadOnlyCheck->setEnabled(mcpOn);
+    m_webPlaygroundCheck->setEnabled(restOn);
 
     // Shared server-level controls — relevant whenever either surface is served.
     m_webPortSpin->setEnabled(anyOn);
@@ -11119,8 +11253,8 @@ void OptionsDialog::showSharedDirsMenu(const QModelIndex& index, const QPoint& g
     };
 
     QMenu menu(this);
-    menu.addAction(skinIcon(QStringLiteral(":/icons/FolderOpen.ico")), tr("Open Folder"), this, [path] {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    menu.addAction(skinIcon(QStringLiteral(":/icons/FolderOpen.ico")), tr("Open Folder"), this, [this, path] {
+        openLocal(this, path);
     })->setEnabled(!FolderLister::remote(m_ipc));
     menu.addSeparator();
     menu.addAction(tr("Share Directory"), this, [check] { check(true); })->setEnabled(!checked && shareable);
@@ -11128,7 +11262,7 @@ void OptionsDialog::showSharedDirsMenu(const QModelIndex& index, const QPoint& g
         if (shareable)
             check(true);   // at once, the folders below follow
         m_folderTreeModel->setSubtreeChecked(row, true, unshareableDirs());
-    })->setEnabled(m_folderTreeModel->hasChildren(index));
+    })->setEnabled(shareable || m_folderTreeModel->hasChildren(index));   // later subfolders count
     menu.addSeparator();
     menu.addAction(tr("Unshare Directory"), this, [check] { check(false); })->setEnabled(checked);
     menu.addAction(tr("Unshare with Subdirectories"), this, [this, row] {

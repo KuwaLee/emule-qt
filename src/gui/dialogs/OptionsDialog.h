@@ -56,6 +56,7 @@ class BtI2pPage;
 class BtSecurityPage;
 class IntegrationsPage;
 class UploadsPage;
+class AutomationPage;
 class Ed3kHosterUploadPage;
 class IpcClient;
 class StatisticsPanel;
@@ -119,7 +120,8 @@ public:
         PageUsenetExtended, // engine-wide Usenet settings (was the Usenet "Advanced" tab)
         PageUploads,        // PowerShare (UploadsPage)
         PageEd3kHosterUpload, // uploads to hosters (Ed3kHosterUploadPage); empty slot without EMULE_HAVE_HOSTER_UPLOAD
-        PageBtSecurity,     // torrent anti-leech (BtSecurityPage); empty slot without EMULE_HAVE_BITTORRENT; last: stored indices stay put
+        PageBtSecurity,     // torrent anti-leech (BtSecurityPage); empty slot without EMULE_HAVE_BITTORRENT
+        PageAutomation,     // program run for a finished download (AutomationPage); last: stored indices stay put
         PageCount
     };
 
@@ -403,6 +405,7 @@ private:
     QTabWidget* m_indexerTabs = nullptr;   ///< Indexers/RSS: 0 indexers, 1 feeds
     IntegrationsPage* m_integrationsPage = nullptr;   ///< Advanced > Integrations
     UploadsPage* m_uploadsPage = nullptr;             ///< Advanced > Uploads
+    AutomationPage* m_automationPage = nullptr;       ///< Advanced > Automation
     Ed3kHosterUploadPage* m_hosterUploadPage = nullptr;   ///< ed3k > Hoster Upload; null without EMULE_HAVE_HOSTER_UPLOAD
 
     // General page controls
@@ -442,12 +445,17 @@ private:
     QCheckBox* m_transferDoubleClickCheck = nullptr;
     QCheckBox* m_showDwlPercentageCheck = nullptr;
     QComboBox* m_downloadBarModeCombo = nullptr;
+    QCheckBox* m_simpleUploadBarCheck = nullptr;
+    QCheckBox* m_showNetworkNamesCheck = nullptr;
     QComboBox* m_dateFormatCombo = nullptr;   // index = DateFormatMode
     QCheckBox* m_showActiveDownloadsBoldCheck = nullptr;
     QCheckBox* m_showRatesInTitleCheck = nullptr;
     QCheckBox* m_showStatusBarFreeSpaceCheck = nullptr;
     QCheckBox* m_showStatusBarSessionTotalsCheck = nullptr;
     QCheckBox* m_showCatTabInfosCheck = nullptr;
+    QCheckBox* m_categoryListCheck = nullptr;   ///< off: categoryTabLimit 0
+    QSpinBox* m_categoryTabLimitSpin = nullptr;
+    QCheckBox* m_categoryListGroupsCheck = nullptr;
     QCheckBox* m_autoRemoveFinishedCheck = nullptr;
     QCheckBox* m_showTransToolbarCheck = nullptr;
     QCheckBox* m_downloadSortHistoryCheck = nullptr;   ///< downloads: earlier sort columns break ties
@@ -596,6 +604,7 @@ private:
     QPushButton* m_rehashAllBtn = nullptr;
     QLineEdit* m_videoPlayerCmdEdit = nullptr;
     QLineEdit* m_videoPlayerArgsEdit = nullptr;
+    QCheckBox* m_previewSkipsGapsCheck = nullptr;   // daemon-side
 
     // Notifications page controls
     QRadioButton* m_noSoundRadio = nullptr;
@@ -798,6 +807,8 @@ private:
     int m_currentIndexer = -1;
 
     // Feeds page
+    QCheckBox* m_feedEnhanceCheck = nullptr;     ///< indexerEnhanceFeed
+    QCheckBox* m_feedFileLinksCheck = nullptr;   ///< indexerFeedFileLinks
     QTreeWidget* m_feedTable = nullptr;
     QPushButton* m_feedAddBtn = nullptr;
     QPushButton* m_feedRemoveBtn = nullptr;
@@ -904,6 +915,7 @@ private:
     QCheckBox*    m_logA4AFCheck = nullptr;
     QCheckBox*    m_logUlDlEventsCheck = nullptr;
     QCheckBox*    m_logRawSocketPacketsCheck = nullptr;
+    QCheckBox*    m_logMemoryUsageCheck = nullptr;
     QCheckBox*    m_logWebServerCheck = nullptr;
     QCheckBox*    m_logPublicIPCheck = nullptr;
     QCheckBox*    m_logFakeCheckSharedCheck = nullptr;
@@ -950,6 +962,7 @@ private:
     QCheckBox*    m_webRestApiCheck = nullptr;
     QCheckBox*    m_webMcpCheck = nullptr;
     QCheckBox*    m_webMcpReadOnlyCheck = nullptr;
+    QCheckBox*    m_webPlaygroundCheck = nullptr;
     QCheckBox*    m_webGzipCheck = nullptr;
     QCheckBox*    m_webUPnPCheck = nullptr;
     QSpinBox*     m_webPortSpin = nullptr;

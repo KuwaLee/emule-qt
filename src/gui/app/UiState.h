@@ -59,7 +59,7 @@ public:
 
     /// Restore a splitter from saved sizes, connect it to auto-update.
     void bindServerSplitter(QSplitter* splitter);
-    /// Server window: lists | My Info column
+    /// Server window: left column vs. the controls / My Info column.
     void bindServerHorzSplitter(QSplitter* splitter);
     void bindKadSplitter(QSplitter* splitter);
     /// The ed3k page of the Kad window: sizes of its own.
@@ -523,11 +523,17 @@ public:
         scheduleSave();
     }
 
-    /// The command bar beside the download list (MFC ShowDownloadToolbar).
-    [[nodiscard]] bool showDownloadToolbar() const { return m_showDownloadToolbar; }
-    void setShowDownloadToolbar(bool on)
+    /// The command bar beside a download list (MFC ShowDownloadToolbar), closed per
+    /// @p window: "transfers", "torrents", "usenet", "hoster" (ActionSidebar).
+    [[nodiscard]] bool sidebarClosed(const QString& window) const { return m_closedSidebars.contains(window); }
+    void setSidebarClosed(const QString& window, bool closed)
     {
-        m_showDownloadToolbar = on;
+        if (closed == m_closedSidebars.contains(window))
+            return;
+        if (closed)
+            m_closedSidebars << window;
+        else
+            m_closedSidebars.removeAll(window);
         scheduleSave();
     }
 
@@ -781,6 +787,18 @@ public:
         scheduleSave();
     }
 
+    /// Smileys and emoji picked last in the chats, newest first.
+    [[nodiscard]] const QStringList& recentSmileys() const { return m_recentSmileys; }
+    void addRecentSmiley(const QString& code)
+    {
+        constexpr qsizetype kMaxRecent = 18;   // more than the row shows: IRC may hide the emoji
+        m_recentSmileys.removeAll(code);
+        m_recentSmileys.prepend(code);
+        if (m_recentSmileys.size() > kMaxRecent)
+            m_recentSmileys.resize(kMaxRecent);
+        scheduleSave();
+    }
+
     /// Lists shown in the transfer window's two panes (TransferPanel view ids);
     /// @p fallback when never saved.
     [[nodiscard]] int transferTopView(int fallback) const
@@ -902,7 +920,7 @@ private:
     int m_grabberExpandMaxLinks = 5;
     int m_downloadStatusFilter = 0;
     QList<int> m_transferNetworkFilters;
-    bool m_showDownloadToolbar = true;
+    QStringList m_closedSidebars;           ///< windows whose ActionSidebar is closed
     bool m_kadAutoShowLookups = true;
     bool m_kadListAutoScroll = true;
     int  m_colorScheme = 0;
@@ -925,6 +943,7 @@ private:
     int  m_searchLastMethod = -1;     ///< -1 = never saved
     QList<int> m_hiddenSearchMethods;
     QStringList m_searchHistory;
+    QStringList m_recentSmileys;
     int  m_transferTopView = -1;      ///< -1 = never saved
     int  m_transferBottomView = -1;
     std::array<QColor, kStatsColorCount> m_statsColors = defaultStatsColors();

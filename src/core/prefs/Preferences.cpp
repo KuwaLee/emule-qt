@@ -18,6 +18,7 @@
 #include "net/ListenConflict.h"
 #include "net/OwnAddress.h"
 #include "utils/BackgroundFileWriter.h"
+#include "utils/CompletionCommand.h"
 #include "utils/Log.h"
 #include "utils/Opcodes.h"
 
@@ -114,6 +115,28 @@ sanitizeHttpCacheServers(const QList<HttpCacheServerConfig>& servers)
     }
 
     return clean;
+}
+
+/// The website whose API playground may call the REST API (corsAllowedOrigins entry)
+constexpr QLatin1StringView kWebsiteOrigin{"https://emule-qt.org"};
+
+/// Case and a trailing slash do not count, as in WebServer::addCorsHeaders()
+[[nodiscard]] bool isWebsiteOrigin(const QString& origin)
+{
+    QStringView o = QStringView(origin).trimmed();
+    while (o.endsWith(u'/'))
+        o.chop(1);
+    return o.compare(kWebsiteOrigin, Qt::CaseInsensitive) == 0;
+}
+
+/// The origin list with the website on or off it; other entries stay
+[[nodiscard]] QStringList withWebsiteOrigin(QStringList origins, bool allowed)
+{
+    if (!allowed)
+        origins.removeIf(isWebsiteOrigin);
+    else if (std::ranges::none_of(origins, isWebsiteOrigin))
+        origins.append(QString(kWebsiteOrigin));
+    return origins;
 }
 
 /// Do these two strings name the same directory? MFC's EqualPaths.
@@ -415,6 +438,8 @@ struct Preferences::Data {
     QString configDir;
     QString fileCommentsFilePath;
     QStringList sharedDirs;
+    QStringList sharedDirsRecursive;   // of sharedDirs: new subfolders are shared too
+    QStringList sharedDirsExcluded;    // unshared below one of those
 
     // Download categories. Never empty: index 0 is the implicit "All" category,
     // seeded here so no caller has to cope with a category-less eMule. MFC gets
@@ -458,6 +483,7 @@ struct Preferences::Data {
     bool logA4AF = false;
     bool logUlDlEvents = true;
     bool logRawSocketPackets = false;
+    bool logMemoryUsage = false;
     bool logWebServer = false;
     bool enableIpcLog = false;        // GUI-only: show IPC tab in LogWidget
     bool showUsenetLog = true;        // GUI-only: show Usenet tab in LogWidget
@@ -470,6 +496,7 @@ struct Preferences::Data {
     bool transferFullChunks = true;
     bool previewPrio = false;
     bool downloadSeeking = false;
+    bool previewSkipsGaps = true;
     bool startNextPausedFile = false;
     bool startNextPausedFileSameCat = false;
     bool startNextPausedFileOnlySameCat = false;
@@ -510,6 +537,9 @@ struct Preferences::Data {
     uint32 powerShareStopCopies = 3;  // automatic: off after this many copies uploaded, 0 = never
     QString powerShareKeywords;       // automatic: only files with one of these in the name
     uint32 powerShareSlotPercent = 75; // most upload slots PowerShare takes while others wait
+    bool completionCommandEnabled = false;   // Automation: run a program for a finished download
+    QString completionCommand;
+    uint32 completionCommandNetworks = CompletedDownload::AllNetworks;
     bool uploadUnderfillSlots = false; // open extra slots (up to 2x) while the upload limit is not reached; off on purpose
 
     // Upload SpeedSense (USS)
@@ -837,6 +867,8 @@ struct Preferences::Data {
     bool transferDoubleClick = true;
     bool showDwlPercentage = false;
     int downloadBarMode = 0;                // DownloadBarMode, 0 = MFC
+    bool simpleUploadBar = false;           // false = MFC DrawUpStatusBar
+    bool showNetworkNames = false;          // Networks columns: names, not icons
     int dateFormat = 0;                     // DateFormatMode, 0 = OS locale
     bool showActiveDownloadsBold = false;   // MFC ShowActiveDownloadsBold, INI only, off; MorphXT on
     bool showRatesInTitle = false;
@@ -844,6 +876,9 @@ struct Preferences::Data {
     bool showStatusBarSessionTotals = false;   // #223, session up/down beside free space
     int statusMessageSecs = 600;    // YAML only: status bar message goes after this long; 0 = stays
     bool showCatTabInfos = false;
+    int categoryTabLimit = Preferences::kDefaultCategoryTabLimit;   // 0 = all as tabs
+    bool categoryListGroups = true;
+    QStringList categoryGroupSeparators = Preferences::defaultCategoryGroupSeparators();   // YAML only
     bool autoRemoveFinishedDownloads = false;
     bool showTransToolbar = true;
     bool showSpeedGraph = true;
@@ -967,6 +1002,8 @@ struct Preferences::Data {
     int indexerMaxPages = 3;
     int indexerTimeoutSeconds = 30;
     int indexerCapsRefreshDays = 7;
+    bool indexerEnhanceFeed = true;
+    bool indexerFeedFileLinks = true;
 
     // -- BitTorrent -----------------------------------------------------------
     bool btEnabled = true;
@@ -1072,6 +1109,7 @@ struct Preferences::Data {
     QStringList ed3kExtOff;            // extension names off at start
     bool ed3kLan = false;              // LAN discovery
     bool ed3kAutoIndexNode = false;    // dial eD2K servers' ST_ED3K index nodes
+    bool ed3kKadOpenProof = true;      // eD2K Kad UDP open = ed3k IPv4 open, on a shared port
     bool ed3kForceOpen = false;        // operator: node reachable, no NAT tests (§9.2 first nodes)
     bool ed3kPlayFewRanges = true;     // a player waits: few block requests outstanding (§12.6), YAML only
     int ed3kHideFallbackDays = 14;     // hiding off this long: shares go to the node key (0 = never), YAML only
@@ -1668,6 +1706,29 @@ QStringList Preferences::sharedDirs() const { return get(&Data::sharedDirs); }
 
 void Preferences::setSharedDirs(const QStringList& val) { set(&Data::sharedDirs, val); }
 
+QStringList Preferences::sharedDirsRecursive() const { return get(&Data::sharedDirsRecursive); }
+
+void Preferences::setSharedDirsRecursive(const QStringList& val) { set(&Data::sharedDirsRecursive, val); }
+
+SharedDirSet Preferences::sharedDirSet() const
+{
+    QReadLocker lock(&m_lock);
+    return {m_data->sharedDirs, m_data->sharedDirsRecursive, m_data->sharedDirsExcluded};
+}
+
+void Preferences::setSharedDirSet(const SharedDirSet& val)
+{
+    QWriteLocker lock(&m_lock);
+    m_data->sharedDirs = val.dirs;
+    m_data->sharedDirsRecursive = val.recursive;
+    m_data->sharedDirsExcluded = val.excluded;
+}
+
+void Preferences::editSharedDirs(const SharedDirsEdit& edit)
+{
+    setSharedDirSet(applySharedDirsEdit(sharedDirSet(), edit));
+}
+
 // ---------------------------------------------------------------------------
 // Getters / setters — UPnP
 // ---------------------------------------------------------------------------
@@ -1806,6 +1867,10 @@ bool Preferences::logRawSocketPackets() const { return get(&Data::logRawSocketPa
 
 void Preferences::setLogRawSocketPackets(bool val) { set(&Data::logRawSocketPackets, val); }
 
+bool Preferences::logMemoryUsage() const { return get(&Data::logMemoryUsage); }
+
+void Preferences::setLogMemoryUsage(bool val) { set(&Data::logMemoryUsage, val); }
+
 bool Preferences::logWebServer() const { return get(&Data::logWebServer); }
 
 void Preferences::setLogWebServer(bool val) { set(&Data::logWebServer, val); }
@@ -1913,6 +1978,13 @@ QString Preferences::powerShareKeywords() const { return get(&Data::powerShareKe
 void Preferences::setPowerShareKeywords(const QString& val) { set(&Data::powerShareKeywords, val.trimmed()); }
 uint32 Preferences::powerShareSlotPercent() const { return get(&Data::powerShareSlotPercent); }
 void Preferences::setPowerShareSlotPercent(uint32 val) { set(&Data::powerShareSlotPercent, std::clamp<uint32>(val, 10, 100)); }
+
+bool Preferences::completionCommandEnabled() const { return get(&Data::completionCommandEnabled); }
+void Preferences::setCompletionCommandEnabled(bool val) { set(&Data::completionCommandEnabled, val); }
+QString Preferences::completionCommand() const { return get(&Data::completionCommand); }
+void Preferences::setCompletionCommand(const QString& val) { set(&Data::completionCommand, val.trimmed().left(4096)); }
+uint32 Preferences::completionCommandNetworks() const { return get(&Data::completionCommandNetworks); }
+void Preferences::setCompletionCommandNetworks(uint32 val) { set(&Data::completionCommandNetworks, val & CompletedDownload::AllNetworks); }
 
 bool Preferences::uploadUnderfillSlots() const { return get(&Data::uploadUnderfillSlots); }
 
@@ -2833,6 +2905,10 @@ void Preferences::setIndexerTimeoutSeconds(int val)
     set(&Data::indexerTimeoutSeconds, std::clamp(val, 5, 300));
 }
 
+bool Preferences::indexerEnhanceFeed() const { return get(&Data::indexerEnhanceFeed); }
+void Preferences::setIndexerEnhanceFeed(bool val) { set(&Data::indexerEnhanceFeed, val); }
+bool Preferences::indexerFeedFileLinks() const { return get(&Data::indexerFeedFileLinks); }
+void Preferences::setIndexerFeedFileLinks(bool val) { set(&Data::indexerFeedFileLinks, val); }
 int Preferences::indexerCapsRefreshDays() const { return get(&Data::indexerCapsRefreshDays); }
 void Preferences::setIndexerCapsRefreshDays(int val)
 {
@@ -3270,6 +3346,9 @@ bool Preferences::ed3kLan() const { return get(&Data::ed3kLan); }
 void Preferences::setEd3kLan(bool val) { set(&Data::ed3kLan, val); }
 bool Preferences::ed3kForceOpen() const { return get(&Data::ed3kForceOpen); }
 void Preferences::setEd3kForceOpen(bool val) { set(&Data::ed3kForceOpen, val); }
+
+bool Preferences::ed3kKadOpenProof() const { return get(&Data::ed3kKadOpenProof); }
+void Preferences::setEd3kKadOpenProof(bool val) { set(&Data::ed3kKadOpenProof, val); }
 bool Preferences::ed3kPlayFewRanges() const { return get(&Data::ed3kPlayFewRanges); }
 void Preferences::setEd3kPlayFewRanges(bool val) { set(&Data::ed3kPlayFewRanges, val); }
 bool Preferences::ed3kAutoIndexNode() const { return get(&Data::ed3kAutoIndexNode); }
@@ -3736,6 +3815,8 @@ bool Preferences::applyEd3kHosterKey(Ed3kHosterPrefs& h, const QString& key, con
         h.grabAll = val.toBool(h.grabAll);
     else if (key == QLatin1StringView("ed3kHosterSolversEnabled"))
         h.solversEnabled = val.toBool(h.solversEnabled);
+    else if (key == QLatin1StringView("ed3kHosterLocalOcr"))
+        h.localOcr = val.toBool(h.localOcr);
     else if (key == QLatin1StringView("ed3kHosterDebridEnabled"))
         h.debridEnabled = val.toBool(h.debridEnabled);
     else if (key == QLatin1StringView("ed3kHosterAutoUpdate"))
@@ -4302,6 +4383,16 @@ QStringList Preferences::webServerCorsAllowedOrigins() const { return get(&Data:
 
 void Preferences::setWebServerCorsAllowedOrigins(const QStringList& val) { set(&Data::webServerCorsAllowedOrigins, val); }
 
+bool Preferences::webServerWebsitePlayground() const
+{
+    return std::ranges::any_of(webServerCorsAllowedOrigins(), isWebsiteOrigin);
+}
+
+void Preferences::setWebServerWebsitePlayground(bool val)
+{
+    setWebServerCorsAllowedOrigins(withWebsiteOrigin(webServerCorsAllowedOrigins(), val));
+}
+
 bool Preferences::webServerUPnP() const { return get(&Data::webServerUPnP); }
 
 void Preferences::setWebServerUPnP(bool val) { set(&Data::webServerUPnP, val); }
@@ -4617,6 +4708,10 @@ bool Preferences::downloadSeeking() const { return get(&Data::downloadSeeking); 
 
 void Preferences::setDownloadSeeking(bool val) { set(&Data::downloadSeeking, val); }
 
+bool Preferences::previewSkipsGaps() const { return get(&Data::previewSkipsGaps); }
+
+void Preferences::setPreviewSkipsGaps(bool val) { set(&Data::previewSkipsGaps, val); }
+
 bool Preferences::startNextPausedFile() const { return get(&Data::startNextPausedFile); }
 
 void Preferences::setStartNextPausedFile(bool val) { set(&Data::startNextPausedFile, val); }
@@ -4917,6 +5012,14 @@ int Preferences::downloadBarMode() const { return get(&Data::downloadBarMode); }
 
 void Preferences::setDownloadBarMode(int val) { set(&Data::downloadBarMode, std::clamp(val, 0, 2)); }
 
+bool Preferences::simpleUploadBar() const { return get(&Data::simpleUploadBar); }
+
+void Preferences::setSimpleUploadBar(bool val) { set(&Data::simpleUploadBar, val); }
+
+bool Preferences::showNetworkNames() const { return get(&Data::showNetworkNames); }
+
+void Preferences::setShowNetworkNames(bool val) { set(&Data::showNetworkNames, val); }
+
 int Preferences::dateFormat() const { return get(&Data::dateFormat); }
 
 void Preferences::setDateFormat(int val) { set(&Data::dateFormat, std::clamp(val, 0, 2)); }
@@ -4942,6 +5045,23 @@ int Preferences::statusMessageSecs() const { return get(&Data::statusMessageSecs
 bool Preferences::showCatTabInfos() const { return get(&Data::showCatTabInfos); }
 
 void Preferences::setShowCatTabInfos(bool val) { set(&Data::showCatTabInfos, val); }
+
+int Preferences::categoryTabLimit() const { return get(&Data::categoryTabLimit); }
+
+void Preferences::setCategoryTabLimit(int val) { set(&Data::categoryTabLimit, std::clamp(val, 0, kMaxCategories)); }
+
+bool Preferences::categoryListGroups() const { return get(&Data::categoryListGroups); }
+
+void Preferences::setCategoryListGroups(bool val) { set(&Data::categoryListGroups, val); }
+
+QStringList Preferences::categoryGroupSeparators() const { return get(&Data::categoryGroupSeparators); }
+
+QStringList Preferences::defaultCategoryGroupSeparators()
+{
+    return {QStringLiteral("/"), QStringLiteral("\\"), QStringLiteral(" - "), QStringLiteral(" \u2013 "),
+            QStringLiteral(" \u2014 "), QStringLiteral(":"), QStringLiteral("\uFF1A"), QStringLiteral("|"),
+            QStringLiteral(">")};
+}
 
 bool Preferences::autoRemoveFinishedDownloads() const { return get(&Data::autoRemoveFinishedDownloads); }
 
@@ -5228,6 +5348,7 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("transferFullChunks"), transferFullChunks());
     prefs.insert(QStringLiteral("previewPrio"), previewPrio());
     prefs.insert(QStringLiteral("downloadSeeking"), downloadSeeking());
+    prefs.insert(QStringLiteral("previewSkipsGaps"), previewSkipsGaps());
     prefs.insert(QStringLiteral("startNextPausedFile"), startNextPausedFile());
     prefs.insert(QStringLiteral("startNextPausedFileSameCat"), startNextPausedFileSameCat());
     prefs.insert(QStringLiteral("startNextPausedFileOnlySameCat"), startNextPausedFileOnlySameCat());
@@ -5345,6 +5466,8 @@ QCborMap Preferences::toIpcMap() const
                  static_cast<qint64>(indexerTimeoutSeconds()));
     prefs.insert(QStringLiteral("indexerCapsRefreshDays"),
                  static_cast<qint64>(indexerCapsRefreshDays()));
+    prefs.insert(QStringLiteral("indexerEnhanceFeed"), indexerEnhanceFeed());
+    prefs.insert(QStringLiteral("indexerFeedFileLinks"), indexerFeedFileLinks());
 
     // BitTorrent
     prefs.insert(QStringLiteral("btEnabled"), btEnabled());
@@ -5438,6 +5561,7 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("ed3kExtOff"), ed3kExtOff().join(QLatin1Char(' ')));
     prefs.insert(QStringLiteral("ed3kLan"), ed3kLan());
     prefs.insert(QStringLiteral("ed3kForceOpen"), ed3kForceOpen());
+    prefs.insert(QStringLiteral("ed3kKadOpenProof"), ed3kKadOpenProof());
     prefs.insert(QStringLiteral("ed3kAutoIndexNode"), ed3kAutoIndexNode());
     prefs.insert(QStringLiteral("ed3kHide"), ed3kHide());
     prefs.insert(QStringLiteral("ed3kAnonHttp"), ed3kAnonHttp());
@@ -5526,6 +5650,7 @@ QCborMap Preferences::toIpcMap() const
         prefs.insert(QStringLiteral("ed3kHosterProxyBuySamples"), h.proxyBuySamples);
         prefs.insert(QStringLiteral("ed3kHosterProxyDeny"), h.proxyDeny);
         prefs.insert(QStringLiteral("ed3kHosterSolversEnabled"), h.solversEnabled);
+        prefs.insert(QStringLiteral("ed3kHosterLocalOcr"), h.localOcr);
         prefs.insert(QStringLiteral("ed3kHosterSolvers"), hosterAccountsToCbor(h.solvers));
         prefs.insert(QStringLiteral("ed3kHosterDebridEnabled"), h.debridEnabled);
         prefs.insert(QStringLiteral("ed3kHosterDebrid"), hosterAccountsToCbor(h.debrid));
@@ -5585,6 +5710,7 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("logA4AF"), logA4AF());
     prefs.insert(QStringLiteral("logUlDlEvents"), logUlDlEvents());
     prefs.insert(QStringLiteral("logRawSocketPackets"), logRawSocketPackets());
+    prefs.insert(QStringLiteral("logMemoryUsage"), logMemoryUsage());
     prefs.insert(QStringLiteral("logWebServer"), logWebServer());
     prefs.insert(QStringLiteral("startCoreWithConsole"), startCoreWithConsole());
     prefs.insert(QStringLiteral("queueSize"), static_cast<qint64>(queueSize()));
@@ -5597,6 +5723,9 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("powerShareKeywords"), powerShareKeywords());
     prefs.insert(QStringLiteral("powerShareSlotPercent"), static_cast<qint64>(powerShareSlotPercent()));
     prefs.insert(QStringLiteral("rememberUploadQueue"), rememberUploadQueue());
+    prefs.insert(QStringLiteral("completionCommandEnabled"), completionCommandEnabled());
+    prefs.insert(QStringLiteral("completionCommand"), completionCommand());
+    prefs.insert(QStringLiteral("completionCommandNetworks"), static_cast<qint64>(completionCommandNetworks()));
     // USS
     prefs.insert(QStringLiteral("dynUpEnabled"), dynUpEnabled());
     prefs.insert(QStringLiteral("dynUpPingTolerance"), static_cast<qint64>(dynUpPingTolerance()));
@@ -5623,6 +5752,7 @@ QCborMap Preferences::toIpcMap() const
     for (const auto& s : sharedDirs())
         sharedArr.append(s);
     prefs.insert(QStringLiteral("sharedDirs"), sharedArr);
+    prefs.insert(QStringLiteral("sharedDirsRecursive"), QCborArray::fromStringList(sharedDirsRecursive()));
 
     // Web Server
     prefs.insert(QStringLiteral("webServerEnabled"), webServerEnabled());
@@ -5632,6 +5762,7 @@ QCborMap Preferences::toIpcMap() const
     prefs.insert(QStringLiteral("webServerRestApiEnabled"), webServerRestApiEnabled());
     prefs.insert(QStringLiteral("webServerMcpEnabled"), webServerMcpEnabled());
     prefs.insert(QStringLiteral("webServerMcpReadOnly"), webServerMcpReadOnly());
+    prefs.insert(QStringLiteral("webServerWebsitePlayground"), webServerWebsitePlayground());
     prefs.insert(QStringLiteral("webServerGzipEnabled"), webServerGzipEnabled());
     prefs.insert(QStringLiteral("webServerUPnP"), webServerUPnP());
     prefs.insert(QStringLiteral("ipcUPnP"), ipcUPnP());
@@ -5756,6 +5887,7 @@ void Preferences::updateFromCbor(const QCborMap& p)
     m_data->transferFullChunks            = p.value(QStringLiteral("transferFullChunks")).toBool();
     m_data->previewPrio                   = p.value(QStringLiteral("previewPrio")).toBool();
     m_data->downloadSeeking               = p.value(QStringLiteral("downloadSeeking")).toBool();
+    m_data->previewSkipsGaps              = p.value(QStringLiteral("previewSkipsGaps")).toBool(true);
     m_data->startNextPausedFile           = p.value(QStringLiteral("startNextPausedFile")).toBool();
     m_data->startNextPausedFileSameCat    = p.value(QStringLiteral("startNextPausedFileSameCat")).toBool();
     m_data->startNextPausedFileOnlySameCat = p.value(QStringLiteral("startNextPausedFileOnlySameCat")).toBool();
@@ -5966,6 +6098,7 @@ void Preferences::updateFromCbor(const QCborMap& p)
     m_data->ed3kExtOff = rpcUrlList(p.value(QStringLiteral("ed3kExtOff")));
     m_data->ed3kLan = p.value(QStringLiteral("ed3kLan")).toBool(false);
     m_data->ed3kForceOpen = p.value(QStringLiteral("ed3kForceOpen")).toBool(false);
+    m_data->ed3kKadOpenProof = p.value(QStringLiteral("ed3kKadOpenProof")).toBool(true);
     m_data->ed3kAutoIndexNode = p.value(QStringLiteral("ed3kAutoIndexNode")).toBool(false);
     m_data->ed3kHide = p.value(QStringLiteral("ed3kHide")).toBool(false);
     m_data->ed3kAnonHttp = p.value(QStringLiteral("ed3kAnonHttp")).toBool(false);
@@ -6065,6 +6198,7 @@ void Preferences::updateFromCbor(const QCborMap& p)
     m_data->logA4AF                     = p.value(QStringLiteral("logA4AF")).toBool();
     m_data->logUlDlEvents               = p.value(QStringLiteral("logUlDlEvents")).toBool();
     m_data->logRawSocketPackets         = p.value(QStringLiteral("logRawSocketPackets")).toBool();
+    m_data->logMemoryUsage              = p.value(QStringLiteral("logMemoryUsage")).toBool();
     m_data->logWebServer                = p.value(QStringLiteral("logWebServer")).toBool();
     m_data->queueSize                   = static_cast<uint32>(p.value(QStringLiteral("queueSize")).toInteger());
     m_data->uploadSlotTargetRate        = static_cast<uint32>(p.value(QStringLiteral("uploadSlotTargetRate")).toInteger());
@@ -6075,6 +6209,9 @@ void Preferences::updateFromCbor(const QCborMap& p)
     m_data->powerShareStopCopies = static_cast<uint32>(p.value(QStringLiteral("powerShareStopCopies")).toInteger(3));
     m_data->powerShareKeywords = p.value(QStringLiteral("powerShareKeywords")).toString();
     m_data->powerShareSlotPercent = static_cast<uint32>(p.value(QStringLiteral("powerShareSlotPercent")).toInteger(75));
+    m_data->completionCommandEnabled = p.value(QStringLiteral("completionCommandEnabled")).toBool();
+    m_data->completionCommand = p.value(QStringLiteral("completionCommand")).toString();
+    m_data->completionCommandNetworks = static_cast<uint32>(p.value(QStringLiteral("completionCommandNetworks")).toInteger(CompletedDownload::AllNetworks));
 
     // USS
     m_data->dynUpEnabled                       = p.value(QStringLiteral("dynUpEnabled")).toBool();
@@ -6112,6 +6249,9 @@ void Preferences::updateFromCbor(const QCborMap& p)
             shared.append(v.toString());
         m_data->sharedDirs = std::move(shared);
     }
+    m_data->sharedDirsRecursive.clear();
+    for (const auto& v : p.value(QStringLiteral("sharedDirsRecursive")).toArray())
+        m_data->sharedDirsRecursive.append(v.toString());
 
     // Web Server
     m_data->webServerEnabled              = p.value(QStringLiteral("webServerEnabled")).toBool();
@@ -6121,6 +6261,8 @@ void Preferences::updateFromCbor(const QCborMap& p)
     m_data->webServerRestApiEnabled       = p.value(QStringLiteral("webServerRestApiEnabled")).toBool();
     m_data->webServerMcpEnabled = p.value(QStringLiteral("webServerMcpEnabled")).toBool();
     m_data->webServerMcpReadOnly = p.value(QStringLiteral("webServerMcpReadOnly")).toBool();
+    m_data->webServerCorsAllowedOrigins = withWebsiteOrigin(
+        m_data->webServerCorsAllowedOrigins, p.value(QStringLiteral("webServerWebsitePlayground")).toBool());
     m_data->webServerGzipEnabled          = p.value(QStringLiteral("webServerGzipEnabled")).toBool();
     m_data->webServerUPnP                 = p.value(QStringLiteral("webServerUPnP")).toBool();
     m_data->ipcUPnP                       = p.value(QStringLiteral("ipcUPnP")).toBool();
@@ -6675,6 +6817,16 @@ bool Preferences::load(const QString& filePath)
                 for (const auto& item : d["sharedDirs"])
                     m_data->sharedDirs.append(path(QString::fromStdString(item.as<std::string>(""))));
             }
+            if (d["sharedDirsRecursive"] && d["sharedDirsRecursive"].IsSequence()) {
+                m_data->sharedDirsRecursive.clear();
+                for (const auto& item : d["sharedDirsRecursive"])
+                    m_data->sharedDirsRecursive.append(path(QString::fromStdString(item.as<std::string>(""))));
+            }
+            if (d["sharedDirsExcluded"] && d["sharedDirsExcluded"].IsSequence()) {
+                m_data->sharedDirsExcluded.clear();
+                for (const auto& item : d["sharedDirsExcluded"])
+                    m_data->sharedDirsExcluded.append(path(QString::fromStdString(item.as<std::string>(""))));
+            }
         }
 
         // Download categories. After `directories`, because sanitizing a
@@ -6749,6 +6901,7 @@ bool Preferences::load(const QString& filePath)
             m_data->logA4AF = l["logA4AF"].as<bool>(m_data->logA4AF);
             m_data->logUlDlEvents = l["logUlDlEvents"].as<bool>(m_data->logUlDlEvents);
             m_data->logRawSocketPackets = l["logRawSocketPackets"].as<bool>(m_data->logRawSocketPackets);
+            m_data->logMemoryUsage = l["logMemoryUsage"].as<bool>(m_data->logMemoryUsage);
             m_data->logWebServer = l["logWebServer"].as<bool>(m_data->logWebServer);
         }
 
@@ -6762,6 +6915,7 @@ bool Preferences::load(const QString& filePath)
             m_data->transferFullChunks = f["transferFullChunks"].as<bool>(m_data->transferFullChunks);
             m_data->previewPrio = f["previewPrio"].as<bool>(m_data->previewPrio);
             m_data->downloadSeeking = f["downloadSeeking"].as<bool>(m_data->downloadSeeking);
+            m_data->previewSkipsGaps = f["previewSkipsGaps"].as<bool>(m_data->previewSkipsGaps);
             m_data->startNextPausedFile = f["startNextPausedFile"].as<bool>(m_data->startNextPausedFile);
             m_data->startNextPausedFileSameCat = f["startNextPausedFileSameCat"].as<bool>(m_data->startNextPausedFileSameCat);
             m_data->startNextPausedFileOnlySameCat = f["startNextPausedFileOnlySameCat"].as<bool>(m_data->startNextPausedFileOnlySameCat);
@@ -7128,6 +7282,14 @@ bool Preferences::load(const QString& filePath)
             m_data->schedulerEnabled = s["enabled"].as<bool>(m_data->schedulerEnabled);
         }
 
+        // Automation
+        if (auto a = root["automation"]) {
+            m_data->completionCommandEnabled = a["completionCommandEnabled"].as<bool>(m_data->completionCommandEnabled);
+            m_data->completionCommand = QString::fromStdString(a["completionCommand"].as<std::string>(m_data->completionCommand.toStdString()));
+            m_data->completionCommandNetworks =
+                a["completionCommandNetworks"].as<uint32>(m_data->completionCommandNetworks) & CompletedDownload::AllNetworks;
+        }
+
         // Display
         if (auto d = root["display"]) {
             m_data->depth3D = d["depth3D"].as<int>(m_data->depth3D);
@@ -7142,6 +7304,8 @@ bool Preferences::load(const QString& filePath)
                 m_data->downloadBarMode = std::clamp(mode.as<int>(m_data->downloadBarMode), 0, 2);
             else if (d["showPartProgressDetail"].as<bool>(false)) // was: bool before the 3-way mode
                 m_data->downloadBarMode = 1;
+            m_data->simpleUploadBar = d["simpleUploadBar"].as<bool>(m_data->simpleUploadBar);
+            m_data->showNetworkNames = d["showNetworkNames"].as<bool>(m_data->showNetworkNames);
             m_data->dateFormat = std::clamp(d["dateFormat"].as<int>(m_data->dateFormat), 0, 2);
             m_data->showActiveDownloadsBold = d["showActiveDownloadsBold"].as<bool>(m_data->showActiveDownloadsBold);
             m_data->showRatesInTitle = d["showRatesInTitle"].as<bool>(m_data->showRatesInTitle);
@@ -7149,6 +7313,14 @@ bool Preferences::load(const QString& filePath)
             m_data->showStatusBarSessionTotals = d["showStatusBarSessionTotals"].as<bool>(m_data->showStatusBarSessionTotals);
             m_data->statusMessageSecs = std::clamp(d["statusMessageSecs"].as<int>(m_data->statusMessageSecs), 0, 86400);
             m_data->showCatTabInfos = d["showCatTabInfos"].as<bool>(m_data->showCatTabInfos);
+            m_data->categoryTabLimit = std::clamp(d["categoryTabLimit"].as<int>(m_data->categoryTabLimit), 0, kMaxCategories);
+            m_data->categoryListGroups = d["categoryListGroups"].as<bool>(m_data->categoryListGroups);
+            if (const auto seps = d["categoryGroupSeparators"]; seps && seps.IsSequence()) {
+                m_data->categoryGroupSeparators.clear();   // not trimmed: blanks count
+                for (const auto& v : seps)
+                    if (const QString s = QString::fromStdString(v.as<std::string>("")); !s.trimmed().isEmpty())
+                        m_data->categoryGroupSeparators.append(s);
+            }
             m_data->autoRemoveFinishedDownloads = d["autoRemoveFinishedDownloads"].as<bool>(m_data->autoRemoveFinishedDownloads);
             m_data->showTransToolbar = d["showTransToolbar"].as<bool>(m_data->showTransToolbar);
             m_data->showSpeedGraph = d["showSpeedGraph"].as<bool>(m_data->showSpeedGraph);
@@ -7674,6 +7846,7 @@ bool Preferences::load(const QString& filePath)
             m_data->ed3kDeclineUrls = urls(e3["declineUrls"]);
             m_data->ed3kLan = e3["lan"].as<bool>(m_data->ed3kLan);
             m_data->ed3kForceOpen = e3["forceOpen"].as<bool>(m_data->ed3kForceOpen);
+            m_data->ed3kKadOpenProof = e3["kadOpenProof"].as<bool>(m_data->ed3kKadOpenProof);
             m_data->ed3kPlayFewRanges = e3["playFewRanges"].as<bool>(m_data->ed3kPlayFewRanges);
             m_data->ed3kAutoIndexNode = e3["autoIndexNode"].as<bool>(m_data->ed3kAutoIndexNode);
             m_data->ed3kHide = e3["hide"].as<bool>(m_data->ed3kHide);
@@ -7789,6 +7962,7 @@ bool Preferences::load(const QString& filePath)
                 h.accountCheckHours = std::clamp(ho["accountCheckHours"].as<int>(h.accountCheckHours), 0, 8760);
                 h.maxItems = std::clamp(ho["maxItems"].as<int>(h.maxItems), 1000, 1000000);
                 h.maxSharedLinkFiles = std::clamp(ho["maxSharedLinkFiles"].as<int>(h.maxSharedLinkFiles), 1000, 1000000);
+                h.writeBacklogMB = std::clamp(ho["writeBacklogMB"].as<int>(h.writeBacklogMB), 0, 4096);
                 h.hashSaveDelay = std::clamp(ho["hashSaveDelay"].as<int>(h.hashSaveDelay), 0, 86400);
                 h.sharedPluginDir = QString::fromStdString(ho["sharedPluginDir"].as<std::string>(h.sharedPluginDir.toStdString())).trimmed();
                 h.autoUpdate = ho["autoUpdate"].as<bool>(h.autoUpdate);
@@ -7825,6 +7999,7 @@ bool Preferences::load(const QString& filePath)
                 };
                 h.accounts = readAccounts("accounts", true);
                 h.solversEnabled = ho["solversEnabled"].as<bool>(h.solversEnabled);
+                h.localOcr = ho["localOcr"].as<bool>(h.localOcr);
                 h.solvers = readAccounts("solvers", false);
                 h.debridEnabled = ho["debridEnabled"].as<bool>(h.debridEnabled);
                 h.debrid = readAccounts("debrid", false);
@@ -7899,6 +8074,8 @@ bool Preferences::load(const QString& filePath)
                 ix["timeoutSeconds"].as<int>(m_data->indexerTimeoutSeconds), 5, 300);
             m_data->indexerCapsRefreshDays = std::clamp(
                 ix["capsRefreshDays"].as<int>(m_data->indexerCapsRefreshDays), 1, 365);
+            m_data->indexerEnhanceFeed = ix["enhanceFeed"].as<bool>(m_data->indexerEnhanceFeed);
+            m_data->indexerFeedFileLinks = ix["feedFileLinks"].as<bool>(m_data->indexerFeedFileLinks);
 
             if (const auto accounts = ix["accounts"]; accounts && accounts.IsSequence()) {
                 QList<IndexerConfig> list;
@@ -8595,6 +8772,14 @@ QByteArray Preferences::encode(const QString& filePath) const
     for (const auto& dir : m_data->sharedDirs)
         out << toPortablePath(dir, portable).toStdString();
     out << YAML::EndSeq;
+    out << YAML::Key << "sharedDirsRecursive" << YAML::Value << YAML::BeginSeq;
+    for (const auto& dir : m_data->sharedDirsRecursive)
+        out << toPortablePath(dir, portable).toStdString();
+    out << YAML::EndSeq;
+    out << YAML::Key << "sharedDirsExcluded" << YAML::Value << YAML::BeginSeq;
+    for (const auto& dir : m_data->sharedDirsExcluded)
+        out << toPortablePath(dir, portable).toStdString();
+    out << YAML::EndSeq;
     out << YAML::EndMap;
 
     // Download categories. A sequence, not a map: the index *is* the identity —
@@ -8670,6 +8855,7 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "logA4AF" << YAML::Value << m_data->logA4AF;
     out << YAML::Key << "logUlDlEvents" << YAML::Value << m_data->logUlDlEvents;
     out << YAML::Key << "logRawSocketPackets" << YAML::Value << m_data->logRawSocketPackets;
+    out << YAML::Key << "logMemoryUsage" << YAML::Value << m_data->logMemoryUsage;
     out << YAML::Key << "logWebServer" << YAML::Value << m_data->logWebServer;
     out << YAML::EndMap;
 
@@ -8683,6 +8869,7 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "transferFullChunks" << YAML::Value << m_data->transferFullChunks;
     out << YAML::Key << "previewPrio" << YAML::Value << m_data->previewPrio;
     out << YAML::Key << "downloadSeeking" << YAML::Value << m_data->downloadSeeking;
+    out << YAML::Key << "previewSkipsGaps" << YAML::Value << m_data->previewSkipsGaps;
     out << YAML::Key << "startNextPausedFile" << YAML::Value << m_data->startNextPausedFile;
     out << YAML::Key << "startNextPausedFileSameCat" << YAML::Value << m_data->startNextPausedFileSameCat;
     out << YAML::Key << "startNextPausedFileOnlySameCat" << YAML::Value << m_data->startNextPausedFileOnlySameCat;
@@ -9028,6 +9215,13 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "enabled" << YAML::Value << m_data->schedulerEnabled;
     out << YAML::EndMap;
 
+    // Automation
+    out << YAML::Key << "automation" << YAML::Value << YAML::BeginMap;
+    out << YAML::Key << "completionCommandEnabled" << YAML::Value << m_data->completionCommandEnabled;
+    out << YAML::Key << "completionCommand" << YAML::Value << m_data->completionCommand.toStdString();
+    out << YAML::Key << "completionCommandNetworks" << YAML::Value << m_data->completionCommandNetworks;
+    out << YAML::EndMap;
+
     // Display
     out << YAML::Key << "display" << YAML::Value << YAML::BeginMap;
     out << YAML::Key << "depth3D" << YAML::Value << m_data->depth3D;
@@ -9039,6 +9233,8 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "transferDoubleClick" << YAML::Value << m_data->transferDoubleClick;
     out << YAML::Key << "showDwlPercentage" << YAML::Value << m_data->showDwlPercentage;
     out << YAML::Key << "downloadBarMode" << YAML::Value << m_data->downloadBarMode;
+    out << YAML::Key << "simpleUploadBar" << YAML::Value << m_data->simpleUploadBar;
+    out << YAML::Key << "showNetworkNames" << YAML::Value << m_data->showNetworkNames;
     out << YAML::Key << "dateFormat" << YAML::Value << m_data->dateFormat;
     out << YAML::Key << "showActiveDownloadsBold" << YAML::Value << m_data->showActiveDownloadsBold;
     out << YAML::Key << "showRatesInTitle" << YAML::Value << m_data->showRatesInTitle;
@@ -9046,6 +9242,12 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "showStatusBarSessionTotals" << YAML::Value << m_data->showStatusBarSessionTotals;
     out << YAML::Key << "statusMessageSecs" << YAML::Value << m_data->statusMessageSecs;
     out << YAML::Key << "showCatTabInfos" << YAML::Value << m_data->showCatTabInfos;
+    out << YAML::Key << "categoryTabLimit" << YAML::Value << m_data->categoryTabLimit;
+    out << YAML::Key << "categoryListGroups" << YAML::Value << m_data->categoryListGroups;
+    out << YAML::Key << "categoryGroupSeparators" << YAML::Value << YAML::Flow << YAML::BeginSeq;
+    for (const auto& s : m_data->categoryGroupSeparators)
+        out << YAML::DoubleQuoted << s.toStdString();
+    out << YAML::EndSeq;
     out << YAML::Key << "autoRemoveFinishedDownloads" << YAML::Value << m_data->autoRemoveFinishedDownloads;
     out << YAML::Key << "showTransToolbar" << YAML::Value << m_data->showTransToolbar;
     out << YAML::Key << "showSpeedGraph" << YAML::Value << m_data->showSpeedGraph;
@@ -9421,6 +9623,7 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "udpPort" << YAML::Value << static_cast<int>(m_data->ed3kUdpPort);
     out << YAML::Key << "lan" << YAML::Value << m_data->ed3kLan;
     out << YAML::Key << "forceOpen" << YAML::Value << m_data->ed3kForceOpen;
+    out << YAML::Key << "kadOpenProof" << YAML::Value << m_data->ed3kKadOpenProof;
     out << YAML::Key << "playFewRanges" << YAML::Value << m_data->ed3kPlayFewRanges;
     out << YAML::Key << "autoIndexNode" << YAML::Value << m_data->ed3kAutoIndexNode;
     out << YAML::Key << "hide" << YAML::Value << m_data->ed3kHide;
@@ -9540,6 +9743,7 @@ QByteArray Preferences::encode(const QString& filePath) const
         out << YAML::Key << "accountCheckHours" << YAML::Value << h.accountCheckHours;
         out << YAML::Key << "maxItems" << YAML::Value << h.maxItems;
         out << YAML::Key << "maxSharedLinkFiles" << YAML::Value << h.maxSharedLinkFiles;
+        out << YAML::Key << "writeBacklogMB" << YAML::Value << h.writeBacklogMB;
         out << YAML::Key << "hashSaveDelay" << YAML::Value << h.hashSaveDelay;
         out << YAML::Key << "sharedPluginDir" << YAML::Value << h.sharedPluginDir.toStdString();
         out << YAML::Key << "autoUpdate" << YAML::Value << h.autoUpdate;
@@ -9576,6 +9780,7 @@ QByteArray Preferences::encode(const QString& filePath) const
         };
         writeAccounts("accounts", h.accounts);
         out << YAML::Key << "solversEnabled" << YAML::Value << h.solversEnabled;
+        out << YAML::Key << "localOcr" << YAML::Value << h.localOcr;
         writeAccounts("solvers", h.solvers);
         out << YAML::Key << "debridEnabled" << YAML::Value << h.debridEnabled;
         writeAccounts("debrid", h.debrid);
@@ -9609,6 +9814,8 @@ QByteArray Preferences::encode(const QString& filePath) const
     out << YAML::Key << "maxPages" << YAML::Value << m_data->indexerMaxPages;
     out << YAML::Key << "timeoutSeconds" << YAML::Value << m_data->indexerTimeoutSeconds;
     out << YAML::Key << "capsRefreshDays" << YAML::Value << m_data->indexerCapsRefreshDays;
+    out << YAML::Key << "enhanceFeed" << YAML::Value << m_data->indexerEnhanceFeed;
+    out << YAML::Key << "feedFileLinks" << YAML::Value << m_data->indexerFeedFileLinks;
     out << YAML::Key << "accounts" << YAML::Value << YAML::BeginSeq;
     for (const auto& indexer : m_data->indexers) {
         out << YAML::BeginMap;

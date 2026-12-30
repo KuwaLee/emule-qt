@@ -165,8 +165,24 @@ if(WIN32)
     target_link_libraries(emulecore PRIVATE iphlpapi winmm)
 endif()
 
+if(APPLE)
+    # FSEvents (MacDirWatcher)
+    target_link_libraries(emulecore PUBLIC "-framework CoreServices")
+endif()
+
 if(EMULE_QUIC_NATT)
     target_link_libraries(emulecore PUBLIC emule::ngtcp2)
+endif()
+
+if(EMULE_LOCAL_OCR)
+    target_link_libraries(emulecore PRIVATE onnxruntime::onnxruntime)
+    set_source_files_properties(utils/LocalCaptchaOcr.cpp PROPERTIES
+        COMPILE_DEFINITIONS "EMULE_LOCAL_OCR_MODEL=\"${EMULE_LOCAL_OCR_MODEL}\""
+        SKIP_PRECOMPILE_HEADERS ON)
+    if(EXISTS "${EMULE_LOCAL_OCR_CNN}")
+        set_property(SOURCE utils/LocalCaptchaOcr.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS "EMULE_LOCAL_OCR_CNN=\"${EMULE_LOCAL_OCR_CNN}\"")
+    endif()
 endif()
 
 # -- Precompiled header (replaces old Stdafx.h) --------------------------------

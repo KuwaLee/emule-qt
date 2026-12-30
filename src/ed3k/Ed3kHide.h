@@ -37,13 +37,36 @@
 #include <QString>
 #include <QTimer>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <map>
+#include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace eMule::ed3k {
 
 class Ed3kSession;
+
+/// Root -> key. One row per file ever held: 33 bytes each instead of an 80-byte map node.
+class KeyedRoots {
+public:
+    [[nodiscard]] std::optional<::ed3k::KeyKind> find(const ::ed3k::Root& root) const;
+    /// The key it had; nullopt: new
+    std::optional<::ed3k::KeyKind> set(const ::ed3k::Root& root, ::ed3k::KeyKind key);
+    [[nodiscard]] std::size_t count(::ed3k::KeyKind key) const;
+    /// Sorted by root
+    void forEach(const std::function<void(const ::ed3k::Root&, ::ed3k::KeyKind)>& fn) const;
+
+private:
+    struct Row {
+        ::ed3k::Root root;
+        ::ed3k::KeyKind key;
+    };
+    /// by the first byte, each sorted: a new root moves few others
+    std::array<std::vector<Row>, 256> m_rows;
+};
 
 /// The prefs of hiding (ed3kHide, ed3kHops, ed3kHopShare, ed3kForward, ed3kReportProxy*).
 struct Ed3kHideSettings {
@@ -99,6 +122,9 @@ public:
     /// Starts or stops the anonymous node as the settings say; hopping and share. After the
     /// session's start (hops.dat imported) and on a change.
     void apply();
+    /// What may be forwarded for others now, as @p num / @p den of the node's upload limit
+    /// (BandwidthCoordinator, every tick); den 0: the pref's share of it.
+    void setForwardShare(std::uint32_t num, std::uint32_t den);
     /// The node started: keys.json of its state dir is read.
     void attach();
     /// The node stopped (or died): saved, nothing runs.
@@ -165,6 +191,7 @@ signals:
 private:
     /// The anonymous node started or stopped as the settings say.
     void applyNode();
+    void applyShare();
     /// anonReports on only while a report proxy is set and hiding runs.
     void applyReports();
     /// http-source.md §3.2: the engine's switch for anonymous downloads' HTTP sources.
@@ -182,10 +209,13 @@ private:
     /// what the engine was given: running with these hops; nullopt: not hiding
     std::optional<int> m_appliedHops;
     std::optional<bool> m_appliedHopping;
-    int m_appliedShare = -1;
+    /// The share of the upload limit for others' paths (§5) in force.
+    using Share = std::pair<std::uint32_t, std::uint32_t>;
+    std::optional<Share> m_forwardShare;   ///< setForwardShare(); none: the pref
+    std::optional<Share> m_appliedShare;
     std::optional<bool> m_appliedReports;
     std::optional<bool> m_appliedHttp;
-    std::map<::ed3k::Root, ::ed3k::KeyKind> m_keys;
+    KeyedRoots m_keys;
     qint64 m_offSince = 0;      ///< Unix s hiding went off; 0: on, or nothing to move
     QByteArray m_offSalt;       ///< random per switch-off: spreads the files over a week
     bool m_wasOn = false;       ///< on since keys.json was due: its offSince is void
