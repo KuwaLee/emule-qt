@@ -52,6 +52,11 @@ public:
     /// (e.g. MainWindow::closeEvent) flush the state before the process ends.
     void save();
 
+    /// Nothing is written while on: a config restore brings a uistate.yml of its own, read at
+    /// the next GUI start; the state of this session must not replace it.
+    void setSavesHeld(bool held) { m_savesHeld = held; }
+    [[nodiscard]] bool savesHeld() const { return m_savesHeld; }
+
     /// Write the state a short while after the last change, so a session that
     /// never exits cleanly (crash, kill, logout) still keeps its layout. Called
     /// automatically by every bind* capture; coalesces bursts into one write.
@@ -167,6 +172,10 @@ public:
     /// See RememberedSizeDialog -- the key is its class name.
     [[nodiscard]] QSize dialogSize(const QString& key) const { return m_dialogSizes.value(key); }
     void setDialogSize(const QString& key, QSize size);
+
+    /// Folder file dialog @p key was last used in; empty = never. See utils/FileDialogs.h.
+    [[nodiscard]] QString dialogFolder(const QString& key) const { return m_dialogFolders.value(key); }
+    void setDialogFolder(const QString& key, const QString& dir);
 
     /// Epoch seconds of the last completed version check; 0 when none ever ran.
     ///
@@ -377,6 +386,14 @@ public:
     void setShowCountryFlags(bool on)
     {
         m_showCountryFlags = on;
+        scheduleSave();
+    }
+
+    /// Files drawn with the desktop's icon for their extension, as MFC. Display-only.
+    [[nodiscard]] bool systemFileIcons() const { return m_systemFileIcons; }
+    void setSystemFileIcons(bool on)
+    {
+        m_systemFileIcons = on;
         scheduleSave();
     }
 
@@ -646,14 +663,6 @@ public:
         scheduleSave();
     }
 
-    /// Where the last .torrent/.nzb from a search result was saved (empty = Downloads).
-    [[nodiscard]] const QString& metaFileSaveDir() const { return m_metaFileSaveDir; }
-    void setMetaFileSaveDir(const QString& dir)
-    {
-        m_metaFileSaveDir = dir;
-        scheduleSave();
-    }
-
     /// Torrents tab: the state filter (TorrentFilterProxy::Filter) and the pane's tab.
     [[nodiscard]] int torrentFilter() const { return m_torrentFilter; }
     void setTorrentFilter(int filter)
@@ -905,6 +914,7 @@ private:
     bool m_showCountryFlags = true;
     bool m_resolvePeerHostnames = false;
     bool m_serverListRawIps = false;
+    bool m_systemFileIcons = true;    // as MFC
     bool m_showTaskbarProgress = true;
     bool m_mainAlwaysOnTop = false;
     bool m_showDownloadStatusFilter = false;
@@ -930,7 +940,6 @@ private:
     int  m_toolbarButtonStyle = 3;
     QString m_toolbarSkinPath;
     QString m_skinProfilePath;
-    QString m_metaFileSaveDir;
     bool m_searchShowUsenet = true;
     bool m_searchShowKad = true;
     bool m_searchShowTorrent = true;
@@ -950,6 +959,7 @@ private:
     QMap<QString, QByteArray> m_headerStates;
     QMap<QString, bool> m_sortValues;
     QMap<QString, QSize> m_dialogSizes;
+    QMap<QString, QString> m_dialogFolders;
     QMap<QString, QString> m_torrentCreator;
     QMap<QString, qint64> m_roomReadUpTo;   ///< ed3k room hex → newest read post sent
     QStringList m_closedRoomTabs;           ///< ed3k rooms (hex) without a tab
@@ -957,6 +967,7 @@ private:
     QStringList m_mutedIrcChannels;         ///< IRC channels (lower case) muted
     QSet<QString> m_statsTreeExpanded;
     QString m_configDir;   ///< Remembered by load() so save() can run without it.
+    bool m_savesHeld = false;
     std::unique_ptr<QTimer> m_saveTimer;   ///< Debounce for scheduleSave().
 };
 

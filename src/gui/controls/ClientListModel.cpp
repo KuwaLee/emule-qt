@@ -183,6 +183,8 @@ QVariant ClientListModel::data(const QModelIndex& index, int role) const
         return {};
 
     const auto& c = m_rows[static_cast<size_t>(index.row())];
+    if (role == DetailsRole)
+        return c.hasDetails();
     if (index.column() == peerIpColumn()) {
         // These rows carry a service hostname, not a peer IP address.
         if (c.isUrl || c.network == ClientNetwork::Usenet || c.network == ClientNetwork::Hoster)
